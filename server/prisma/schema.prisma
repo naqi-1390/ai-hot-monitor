@@ -1,0 +1,137 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Keyword {
+  id                     String           @id @default(cuid())
+  term                   String
+  enabled                Boolean          @default(true)
+  expansionEnabled       Boolean          @default(true)
+  expansionCacheTtlHours Int              @default(168)
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  deletedAt              DateTime?
+  variants               KeywordVariant[]
+  matches                KeywordMatch[]
+}
+
+model KeywordVariant {
+  id                String   @id @default(cuid())
+  keywordId         String
+  variant           String
+  normalizedVariant String
+  generatedBy       String
+  createdAt         DateTime @default(now())
+  expiresAt         DateTime
+  keyword           Keyword  @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  @@unique([keywordId, normalizedVariant])
+  @@index([expiresAt])
+}
+
+model CollectionRun {
+  id             String      @id @default(cuid())
+  triggerType    String
+  status         String      @default("running")
+  startedAt      DateTime    @default(now())
+  finishedAt     DateTime?
+  keywordCount   Int         @default(0)
+  candidateCount Int         @default(0)
+  acceptedCount  Int         @default(0)
+  filteredCount  Int         @default(0)
+  errorSummary   String?
+  sources        SourceRun[]
+}
+
+model SourceRun {
+  id             String          @id @default(cuid())
+  runId          String
+  source         String
+  status         String          @default("pending")
+  fetchedCount   Int             @default(0)
+  matchedCount   Int             @default(0)
+  analyzedCount  Int             @default(0)
+  acceptedCount  Int             @default(0)
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  errorCode      String?
+  errorMessage   String?
+  run            CollectionRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+  items          SourceRunItem[]
+
+  @@unique([runId, source])
+  @@index([runId])
+}
+
+model ContentItem {
+  id                String           @id @default(cuid())
+  source            String
+  externalId        String?
+  title             String
+  content           String?
+  url               String?
+  author            String?
+  publishedAt       DateTime?
+  fetchedAt         DateTime         @default(now())
+  rawPayloadJson    String?
+  exactFingerprint  String?
+  simHash           String?
+  duplicateOfId     String?
+  processingStatus  String           @default("raw")
+  freshnessStatus   String           @default("unknown")
+  isAuthentic       Boolean?
+  keywordMentioned  Boolean          @default(false)
+  relevanceScore    Int?
+  importance        String?
+  summaryZh         String?
+  analysisReason    String?
+  analysisJson      String?
+  analyzedAt        DateTime?
+  duplicateOf       ContentItem?     @relation("ContentDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates        ContentItem[]    @relation("ContentDuplicates")
+  matches           KeywordMatch[]
+  runItems          SourceRunItem[]
+  notification      Notification?
+
+  @@index([source, publishedAt])
+  @@index([processingStatus, importance])
+  @@index([exactFingerprint])
+}
+
+model KeywordMatch {
+  id            String      @id @default(cuid())
+  keywordId     String
+  contentItemId String
+  matchedTerm   String
+  matchedAt     DateTime    @default(now())
+  keyword       Keyword     @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@unique([keywordId, contentItemId])
+  @@index([contentItemId])
+}
+
+model SourceRunItem {
+  id            String      @id @default(cuid())
+  sourceRunId   String
+  contentItemId String
+  observedAt    DateTime    @default(now())
+  sourceRun     SourceRun   @relation(fields: [sourceRunId], references: [id], onDelete: Cascade)
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceRunId, contentItemId])
+  @@index([contentItemId])
+}
+
+model Notification {
+  id            String      @id @default(cuid())
+  contentItemId String      @unique
+  createdAt     DateTime    @default(now())
+  readAt        DateTime?
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+}
