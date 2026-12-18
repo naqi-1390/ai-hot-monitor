@@ -341,10 +341,11 @@ async function analyzeOne(prisma, item, keywords, options) {
     return { type: "transient", failureKind: mapRequestFailure(error) };
   }
 
+  const { reason, ...rest } = output;
   const isHotspot = output.isAuthentic === true && output.relevanceScore >= 50;
   const data = {
-    ...output,
-    analysisReason: output.reason,
+    ...rest,
+    analysisReason: reason,
     keywordMentioned: titleMentionsTaskKeyword(item.title, toTaskTerms(keywords)),
     analysisJson: JSON.stringify(output),
     analyzedAt: new Date(),

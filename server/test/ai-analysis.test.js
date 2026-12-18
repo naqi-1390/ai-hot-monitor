@@ -75,7 +75,7 @@ function createFakePrisma(initialItems) {
 const keywords = [{ termSnapshot: "OpenAI" }];
 
 test("strict schema success validates, trims, anchors the title, and stores only validated JSON", async () => {
-  const { prisma, items } = createFakePrisma([makeItem()]);
+  const { prisma, items, updates } = createFakePrisma([makeItem()]);
   let request;
   const result = await analyzeMatchedContentItems(prisma, {
     apiKey: "test-secret",
@@ -113,6 +113,19 @@ test("strict schema success validates, trims, anchors the title, and stores only
     summaryZh: "AI 新闻摘要",
     reason: "与关键词相关"
   });
+  const writableFields = new Set([
+    "isAuthentic",
+    "relevanceScore",
+    "importance",
+    "summaryZh",
+    "keywordMentioned",
+    "analysisReason",
+    "analysisJson",
+    "analyzedAt",
+    "processingStatus"
+  ]);
+  assert.equal(Object.hasOwn(updates[0].data, "reason"), false);
+  assert.ok(Object.keys(updates[0].data).every((field) => writableFields.has(field)));
   assert.equal(result.acceptedCount, 1);
 });
 
