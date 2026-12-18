@@ -1,4 +1,40 @@
-import { notFound } from "../lib/api-error.js";
+import { ApiError, notFound } from "../lib/api-error.js";
+
+let writeQueue = Promise.resolve();
+
+async function withWriteLock(operation) {
+  const previous = writeQueue;
+  let release;
+  writeQueue = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+  try {
+    return await operation();
+  } finally {
+    release();
+  }
+}
+
+function normalizeDuplicateTerm(term) {
+  return term.trim().replace(/[A-Z]/g, (character) => character.toLowerCase());
+}
+
+async function assertTermAvailable(transaction, term, excludedId) {
+  const normalizedTerm = normalizeDuplicateTerm(term);
+  const activeKeywords = await transaction.keyword.findMany({
+    where: { deletedAt: null },
+    select: { id: true, term: true }
+  });
+
+  if (activeKeywords.some((keyword) => (
+    keyword.id !== excludedId
+    && normalizeDuplicateTerm(keyword.term) === normalizedTerm
+  ))) {
+    throw new ApiError(409, "KEYWORD_EXISTS", "A keyword with the same term already exists.");
+  }
+}
 
 export async function listKeywords(prisma, includeDisabled) {
   return prisma.keyword.findMany({
@@ -28,11 +64,17 @@ export async function getKeyword(prisma, id) {
 }
 
 export async function createKeyword(prisma, data) {
-  return prisma.keyword.create({ data });
+  return withWriteLock(() => prisma.$transaction(async (transaction) => {
+    const term = data.term.trim();
+    await assertTermAvailable(transaction, term);
+    return transaction.keyword.create({
+      data: { ...data, term }
+    });
+  }));
 }
 
 export async function updateKeyword(prisma, id, data) {
-  return prisma.$transaction(async (transaction) => {
+  return withWriteLock(() => prisma.$transaction(async (transaction) => {
     const existing = await transaction.keyword.findFirst({
       where: {
         id,
@@ -44,19 +86,26 @@ export async function updateKeyword(prisma, id, data) {
       throw notFound("Keyword");
     }
 
+    const updateData = data.term === undefined
+      ? data
+      : { ...data, term: data.term.trim() };
+    if (updateData.term !== undefined) {
+      await assertTermAvailable(transaction, updateData.term, id);
+    }
+
     const updated = await transaction.keyword.update({
       where: { id },
-      data
+      data: updateData
     });
 
-    if (data.term !== undefined && data.term !== existing.term) {
+    if (updateData.term !== undefined && updateData.term !== existing.term) {
       await transaction.keywordVariant.deleteMany({
         where: { keywordId: id }
       });
     }
 
     return updated;
-  });
+  }));
 }
 
 export async function softDeleteKeyword(prisma, id) {

@@ -29,11 +29,10 @@ if (env.cronEnabled) {
   });
 }
 
+await resumeQueuedCollectionRuns(prisma);
+
 httpServer.listen(env.port, () => {
   console.info(`Server listening on http://localhost:${env.port}`);
-  resumeQueuedCollectionRuns(prisma).catch((error) => {
-    console.error("Could not resume queued collection runs:", error);
-  });
 });
 
 async function shutdown() {

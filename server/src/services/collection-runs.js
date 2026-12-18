@@ -31,7 +31,9 @@ export async function createCollectionRun(prisma, keywordIds) {
       },
       select: {
         id: true,
-        term: true
+        term: true,
+        expansionEnabled: true,
+        expansionCacheTtlHours: true
       }
     });
 
@@ -67,6 +69,8 @@ export async function createCollectionRun(prisma, keywordIds) {
         keywords: {
           create: selectedKeywords.map((keyword) => ({
             termSnapshot: keyword.term,
+            expansionEnabledSnapshot: keyword.expansionEnabled,
+            expansionCacheTtlHoursSnapshot: keyword.expansionCacheTtlHours,
             keyword: {
               connect: { id: keyword.id }
             }
@@ -78,7 +82,9 @@ export async function createCollectionRun(prisma, keywordIds) {
         keywords: {
           select: {
             keywordId: true,
-            termSnapshot: true
+            termSnapshot: true,
+            expansionEnabledSnapshot: true,
+            expansionCacheTtlHoursSnapshot: true
           }
         }
       }
@@ -114,7 +120,9 @@ export async function getCollectionRun(prisma, id) {
       keywords: {
         select: {
           keywordId: true,
-          termSnapshot: true
+          termSnapshot: true,
+          expansionEnabledSnapshot: true,
+          expansionCacheTtlHoursSnapshot: true
         }
       }
     }
@@ -141,7 +149,49 @@ export function launchCollectionRun(prisma, runId) {
   });
 }
 
-export async function resumeQueuedCollectionRuns(prisma) {
+export async function recoverInterruptedCollectionRuns(prisma) {
+  const interruptedAt = new Date();
+  return prisma.$transaction(async (transaction) => {
+    const runningRuns = await transaction.collectionRun.findMany({
+      where: { status: "running" },
+      select: { id: true }
+    });
+    const runIds = runningRuns.map(({ id }) => id);
+    if (runIds.length === 0) {
+      return 0;
+    }
+
+    await transaction.sourceRun.updateMany({
+      where: {
+        runId: { in: runIds },
+        status: { in: ["pending", "running"] }
+      },
+      data: {
+        status: "failed",
+        finishedAt: interruptedAt,
+        errorCode: "RUN_INTERRUPTED",
+        errorMessage: "Server restarted before this source run reached a terminal state."
+      }
+    });
+
+    await transaction.collectionRun.updateMany({
+      where: {
+        id: { in: runIds },
+        status: "running"
+      },
+      data: {
+        status: "failed",
+        finishedAt: interruptedAt,
+        errorSummary: "RUN_INTERRUPTED: Server restarted before this collection run reached a terminal state."
+      }
+    });
+
+    return runIds.length;
+  });
+}
+
+export async function resumeQueuedCollectionRuns(prisma, { launch = launchCollectionRun } = {}) {
+  await recoverInterruptedCollectionRuns(prisma);
   const queuedRuns = await prisma.collectionRun.findMany({
     where: { status: "queued" },
     select: { id: true },
@@ -149,6 +199,6 @@ export async function resumeQueuedCollectionRuns(prisma) {
   });
 
   for (const run of queuedRuns) {
-    launchCollectionRun(prisma, run.id);
+    launch(prisma, run.id);
   }
 }

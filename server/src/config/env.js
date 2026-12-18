@@ -47,5 +47,7 @@ export const env = Object.freeze({
   sourceTimeoutMs: readInteger("SOURCE_TIMEOUT_MS", 10000, 100, 120000),
   sourceMaxItems: readInteger("SOURCE_MAX_ITEMS", 100, 1, 500),
   hnMaxStories: readInteger("HN_MAX_STORIES", 100, 1, 500),
+  openRouterApiKey: process.env.OPENROUTER_API_KEY ?? "",
+  openRouterModel: process.env.OPENROUTER_MODEL ?? "deepseek/deepseek-v3.2",
   twitterApiIoKey: process.env.TWITTERAPI_IO_KEY ?? ""
 });

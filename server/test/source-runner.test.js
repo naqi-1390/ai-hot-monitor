@@ -25,7 +25,18 @@ function createFakePrisma() {
   const run = {
     id: "run-1",
     status: "queued",
-    keywords: [{ termSnapshot: "snapshot keyword" }],
+    startedAt: new Date("2026-12-19T00:00:00Z"),
+    keywords: [{
+      keywordId: "keyword-1",
+      termSnapshot: "snapshot keyword",
+      expansionEnabledSnapshot: false,
+      expansionCacheTtlHoursSnapshot: 168,
+      keyword: {
+        term: "snapshot keyword",
+        expansionEnabled: false,
+        expansionCacheTtlHours: 168
+      }
+    }],
     sources: sourceRuns
   };
   const prisma = {
@@ -131,7 +142,7 @@ test("queued execution uses the keyword snapshot and counts idempotent conflicts
   const adapters = SOURCE_NAMES.map((source) => ({
     source,
     fetch: async ({ keywords }) => {
-      assert.deepEqual(keywords, ["snapshot keyword"]);
+      assert.deepEqual(keywords, ["snapshot keyword", "expanded snapshot keyword"]);
       if (source === "twitter") {
         return [
           { title: "same item", externalId: "same-id" },
@@ -147,11 +158,26 @@ test("queued execution uses the keyword snapshot and counts idempotent conflicts
       return [];
     }
   }));
+  let processingContextLoads = 0;
 
   const result = await executeQueuedCollectionRun(prisma, run.id, {
     adapters,
     timeoutMs: 100,
-    maxItems: 10
+    maxItems: 10,
+    expandKeywords: async (_database, runKeywords) => runKeywords.map((keyword) => ({
+      keywordId: keyword.keywordId,
+      termSnapshot: keyword.termSnapshot,
+      terms: [keyword.termSnapshot, "expanded snapshot keyword"]
+    })),
+    createProcessingContext: async () => {
+      processingContextLoads += 1;
+      return { simHashCandidates: [] };
+    },
+    processItems: async () => ({
+      matchedCount: 0,
+      duplicateCount: 0,
+      filteredCount: 0
+    })
   });
 
   assert.equal(result.status, "partial");
@@ -161,4 +187,5 @@ test("queued execution uses the keyword snapshot and counts idempotent conflicts
   assert.equal(sourceRuns.find(({ source }) => source === "twitter").duplicateCount, 1);
   assert.equal(sourceRuns.find(({ source }) => source === "bing").status, "skipped");
   assert.equal(sourceRuns.find(({ source }) => source === "hackernews").status, "failed");
+  assert.equal(processingContextLoads, 1);
 });

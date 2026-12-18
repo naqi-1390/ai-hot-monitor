@@ -5,6 +5,12 @@ import {
   normalizeRawItem,
   SourceAdapterError
 } from "../adapters/contract.js";
+import {
+  createContentProcessingContext,
+  normalizeForMatch,
+  processNewContentItems
+} from "./content-processing.js";
+import { expandRunKeywords } from "./keyword-expansion.js";
 
 function errorSummary(error) {
   const message = typeof error?.message === "string" ? error.message : "Source processing failed.";
@@ -76,7 +82,7 @@ export async function collectSourceResults({
 async function persistItem(prisma, sourceRunId, item) {
   const sourceItemKey = createSourceItemKey(item);
   try {
-    await prisma.contentItem.create({
+    const created = await prisma.contentItem.create({
       data: {
         source: item.source,
         sourceItemKey,
@@ -96,7 +102,11 @@ async function persistItem(prisma, sourceRunId, item) {
         }
       }
     });
-    return { inserted: true, duplicate: false };
+    return {
+      inserted: true,
+      duplicate: false,
+      item: { ...created, sourceRunId }
+    };
   } catch (error) {
     if (error?.code !== "P2002") {
       throw error;
@@ -128,70 +138,41 @@ async function persistItem(prisma, sourceRunId, item) {
       }
     }
 
-    return { inserted: false, duplicate: true };
+    return { inserted: false, duplicate: true, item: null };
   }
 }
 
-async function saveSourceResult(prisma, sourceRun, result) {
+async function saveSourceResult(prisma, sourceRunId, result) {
   if (result.status === "failed" || result.status === "skipped") {
-    await prisma.sourceRun.update({
-      where: { id: sourceRun.id },
-      data: {
-        status: result.status,
-        fetchedCount: result.fetchedCount,
-        duplicateCount: 0,
-        finishedAt: new Date(),
-        errorCode: result.errorCode,
-        errorMessage: result.errorMessage
-      }
-    });
-    return { ...result, insertedCount: 0 };
+    return { ...result, insertedCount: 0, duplicateCount: 0, newItems: [] };
   }
 
   let duplicateCount = 0;
   let insertedCount = 0;
+  const newItems = [];
   try {
     for (const item of result.items) {
-      const persisted = await persistItem(prisma, sourceRun.id, item);
+      const persisted = await persistItem(prisma, sourceRunId, item);
       insertedCount += persisted.inserted ? 1 : 0;
       duplicateCount += persisted.duplicate ? 1 : 0;
+      if (persisted.item) {
+        newItems.push(persisted.item);
+      }
     }
   } catch (error) {
     const message = errorSummary(error);
-    await prisma.sourceRun.update({
-      where: { id: sourceRun.id },
-      data: {
-        status: "failed",
-        fetchedCount: result.fetchedCount,
-        duplicateCount,
-        finishedAt: new Date(),
-        errorCode: String(error?.code ?? "PERSISTENCE_ERROR").slice(0, 100),
-        errorMessage: message
-      }
-    });
     return {
       ...result,
       status: "failed",
       errorCode: String(error?.code ?? "PERSISTENCE_ERROR"),
       errorMessage: message,
       duplicateCount,
-      insertedCount
+      insertedCount,
+      newItems
     };
   }
 
-  await prisma.sourceRun.update({
-    where: { id: sourceRun.id },
-    data: {
-      status: result.status,
-      fetchedCount: result.fetchedCount,
-      duplicateCount,
-      finishedAt: new Date(),
-      errorCode: null,
-      errorMessage: null
-    }
-  });
-
-  return { ...result, duplicateCount, insertedCount };
+  return { ...result, duplicateCount, insertedCount, newItems };
 }
 
 export function summarizeRunStatus(statuses) {
@@ -215,7 +196,10 @@ export function summarizeRunStatus(statuses) {
 export async function executeQueuedCollectionRun(prisma, runId, {
   adapters = createAdapters(),
   timeoutMs = env.sourceTimeoutMs,
-  maxItems = env.sourceMaxItems
+  maxItems = env.sourceMaxItems,
+  expandKeywords = expandRunKeywords,
+  createProcessingContext = createContentProcessingContext,
+  processItems = processNewContentItems
 } = {}) {
   const claimed = await prisma.collectionRun.updateMany({
     where: {
@@ -236,7 +220,19 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       where: { id: runId },
       include: {
         keywords: {
-          select: { termSnapshot: true }
+          select: {
+            keywordId: true,
+            termSnapshot: true,
+            expansionEnabledSnapshot: true,
+            expansionCacheTtlHoursSnapshot: true,
+            keyword: {
+              select: {
+                term: true,
+                expansionEnabled: true,
+                expansionCacheTtlHours: true
+              }
+            }
+          }
         },
         sources: true
       }
@@ -245,7 +241,6 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       throw new Error("Claimed collection run could not be loaded.");
     }
 
-    const keywords = run.keywords.map(({ termSnapshot }) => termSnapshot);
     for (const sourceRun of run.sources) {
       await prisma.sourceRun.update({
         where: { id: sourceRun.id },
@@ -259,13 +254,20 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       });
     }
 
+    const expandedKeywords = await expandKeywords(prisma, run.keywords);
+    const keywords = [...new Map(
+      expandedKeywords.flatMap(({ terms }) => terms)
+        .map((term) => [normalizeForMatch(term), term])
+    ).values()];
     const results = await collectSourceResults({
       adapters,
       keywords,
       timeoutMs,
       maxItems
     });
+    const processingContext = await createProcessingContext(prisma, run.startedAt);
     let candidateCount = 0;
+    let filteredCount = 0;
     const finalResults = [];
 
     for (const result of results) {
@@ -273,9 +275,60 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       if (!sourceRun) {
         throw new Error(`Collection run is missing its ${result.source} status row.`);
       }
-      const saved = await saveSourceResult(prisma, sourceRun, result);
+      const saved = await saveSourceResult(prisma, sourceRun.id, result);
       candidateCount += saved.insertedCount;
-      finalResults.push(saved);
+      let status = saved.status;
+      let errorCode = saved.errorCode;
+      let errorMessage = saved.errorMessage;
+      let matchedCount = 0;
+      let contentDuplicateCount = 0;
+      let sourceFilteredCount = 0;
+
+      if (saved.newItems.length > 0) {
+        try {
+          const processed = await processItems(
+            prisma,
+            saved.newItems,
+            expandedKeywords,
+            processingContext,
+            run.startedAt
+          );
+          matchedCount = processed.matchedCount;
+          contentDuplicateCount = processed.duplicateCount;
+          sourceFilteredCount = processed.filteredCount;
+        } catch (error) {
+          status = "failed";
+          errorCode = String(error?.code ?? "PROCESSING_ERROR").slice(0, 100);
+          errorMessage = errorSummary(error);
+        }
+      }
+
+      const duplicateCount = saved.duplicateCount + contentDuplicateCount;
+      filteredCount += sourceFilteredCount;
+      const finalResult = {
+        ...saved,
+        status,
+        errorCode,
+        errorMessage,
+        matchedCount,
+        duplicateCount,
+        insertedCount: saved.insertedCount,
+        newItems: undefined
+      };
+
+      await prisma.sourceRun.update({
+        where: { id: sourceRun.id },
+        data: {
+          status,
+          fetchedCount: saved.fetchedCount,
+          duplicateCount,
+          matchedCount,
+          finishedAt: new Date(),
+          errorCode,
+          errorMessage
+        }
+      });
+      finalResults.push(finalResult);
     }
 
     const status = summarizeRunStatus(finalResults.map((result) => result.status));
@@ -285,6 +338,7 @@ export async function executeQueuedCollectionRun(prisma, runId, {
         status,
         finishedAt: new Date(),
         candidateCount,
+        filteredCount,
         errorSummary: finalResults
           .filter((result) => result.status === "failed")
           .map((result) => `${result.source}: ${result.errorMessage}`)
