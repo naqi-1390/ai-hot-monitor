@@ -47,6 +47,9 @@ export const env = Object.freeze({
   sourceTimeoutMs: readInteger("SOURCE_TIMEOUT_MS", 10000, 100, 120000),
   sourceMaxItems: readInteger("SOURCE_MAX_ITEMS", 100, 1, 500),
   hnMaxStories: readInteger("HN_MAX_STORIES", 100, 1, 500),
+  aiMaxItemsPerRun: readInteger("AI_MAX_ITEMS_PER_RUN", 100, 1, 500),
+  aiConcurrency: readInteger("AI_CONCURRENCY", 5, 1, 20),
+  aiRequestTimeoutMs: readInteger("AI_REQUEST_TIMEOUT_MS", 30000, 100, 120000),
   openRouterApiKey: process.env.OPENROUTER_API_KEY ?? "",
   openRouterModel: process.env.OPENROUTER_MODEL ?? "deepseek/deepseek-v3.2",
   twitterApiIoKey: process.env.TWITTERAPI_IO_KEY ?? ""

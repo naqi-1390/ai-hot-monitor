@@ -182,7 +182,7 @@ export async function recoverInterruptedCollectionRuns(prisma) {
       data: {
         status: "failed",
         finishedAt: interruptedAt,
-        errorSummary: "RUN_INTERRUPTED: Server restarted before this collection run reached a terminal state."
+        errorSummary: "RUN_INTERRUPTED:1"
       }
     });
 

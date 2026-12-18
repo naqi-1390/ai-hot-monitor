@@ -10,11 +10,18 @@ import {
   normalizeForMatch,
   processNewContentItems
 } from "./content-processing.js";
+import { analyzeMatchedContentItems } from "./ai-analysis.js";
 import { expandRunKeywords } from "./keyword-expansion.js";
 
 function errorSummary(error) {
   const message = typeof error?.message === "string" ? error.message : "Source processing failed.";
   return message.slice(0, 500);
+}
+
+function errorCode(error, fallback) {
+  return typeof error?.code === "string" && /^[A-Z0-9_]{1,100}$/.test(error.code)
+    ? error.code
+    : fallback;
 }
 
 function toSourceFailure(source, error) {
@@ -175,22 +182,52 @@ async function saveSourceResult(prisma, sourceRunId, result) {
   return { ...result, duplicateCount, insertedCount, newItems };
 }
 
-export function summarizeRunStatus(statuses) {
-  const terminalStatuses = new Set(["succeeded", "empty", "failed", "skipped"]);
+export function summarizeRunStatus(statuses, {
+  aiErrorCount = 0,
+  remainingCount = 0
+} = {}) {
+  const terminalStatuses = new Set(["succeeded", "empty", "partial", "failed", "skipped"]);
   if (!Array.isArray(statuses) || statuses.length === 0 || statuses.some((status) => !terminalStatuses.has(status))) {
     throw new Error("Collection run cannot be summarized without terminal source statuses.");
   }
 
   const attempted = statuses.filter((status) => status !== "skipped");
-  const failures = attempted.filter((status) => status === "failed").length;
-
-  if (attempted.length > 0 && failures === attempted.length) {
+  if (attempted.length > 0 && attempted.every((status) => status === "failed")) {
     return "failed";
   }
-  if (failures > 0) {
+  if (
+    statuses.includes("partial")
+    || attempted.some((status) => status === "failed")
+    || aiErrorCount > 0
+    || remainingCount > 0
+  ) {
     return "partial";
   }
   return "succeeded";
+}
+
+function summarizeErrors(sourceResults, aiAnalysis) {
+  const counts = new Map();
+  for (const result of sourceResults) {
+    if (result.status === "failed") {
+      const code = typeof result.errorCode === "string" && /^[A-Z0-9_]{1,100}$/.test(result.errorCode)
+        ? result.errorCode
+        : "SOURCE_FAILED";
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+  }
+  for (const [code, count] of Object.entries(aiAnalysis.errorCounts)) {
+    const safeCode = /^[A-Z0-9_]{1,100}$/.test(code) ? code : "AI_FAILED";
+    counts.set(safeCode, (counts.get(safeCode) ?? 0) + count);
+  }
+  if (aiAnalysis.remainingCount > 0) {
+    counts.set("AI_RUN_LIMIT", aiAnalysis.remainingCount);
+  }
+
+  return [...counts.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([code, count]) => `${code}:${count}`)
+    .join("; ") || null;
 }
 
 export async function executeQueuedCollectionRun(prisma, runId, {
@@ -199,7 +236,11 @@ export async function executeQueuedCollectionRun(prisma, runId, {
   maxItems = env.sourceMaxItems,
   expandKeywords = expandRunKeywords,
   createProcessingContext = createContentProcessingContext,
-  processItems = processNewContentItems
+  processItems = processNewContentItems,
+  analyzeItems = analyzeMatchedContentItems,
+  aiMaxItemsPerRun = env.aiMaxItemsPerRun,
+  aiConcurrency = env.aiConcurrency,
+  aiRequestTimeoutMs = env.aiRequestTimeoutMs
 } = {}) {
   const claimed = await prisma.collectionRun.updateMany({
     where: {
@@ -311,6 +352,8 @@ export async function executeQueuedCollectionRun(prisma, runId, {
         errorCode,
         errorMessage,
         matchedCount,
+        analyzedCount: 0,
+        acceptedCount: 0,
         duplicateCount,
         insertedCount: saved.insertedCount,
         newItems: undefined
@@ -331,22 +374,63 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       finalResults.push(finalResult);
     }
 
-    const status = summarizeRunStatus(finalResults.map((result) => result.status));
+    const aiAnalysis = await analyzeItems(prisma, {
+      apiKey: env.openRouterApiKey,
+      model: env.openRouterModel,
+      maxItems: aiMaxItemsPerRun,
+      concurrency: aiConcurrency,
+      timeoutMs: aiRequestTimeoutMs,
+      keywords: run.keywords
+    });
+
+    for (const [source, counts] of Object.entries(aiAnalysis.bySource)) {
+      const sourceRun = run.sources.find((item) => item.source === source);
+      if (!sourceRun) {
+        throw new Error(`Collection run is missing its ${source} status row.`);
+      }
+      if (counts.analyzedCount > 0 || counts.acceptedCount > 0) {
+        await prisma.sourceRun.update({
+          where: { id: sourceRun.id },
+          data: {
+            analyzedCount: { increment: counts.analyzedCount },
+            acceptedCount: { increment: counts.acceptedCount }
+          }
+        });
+      }
+      const result = finalResults.find((item) => item.source === source);
+      if (result) {
+        result.analyzedCount = counts.analyzedCount;
+        result.acceptedCount = counts.acceptedCount;
+      }
+    }
+
+    const aiErrorCount = Object.values(aiAnalysis.errorCounts)
+      .reduce((total, count) => total + count, 0);
+    const status = summarizeRunStatus(
+      finalResults.map((result) => result.status),
+      { aiErrorCount, remainingCount: aiAnalysis.remainingCount }
+    );
     await prisma.collectionRun.update({
       where: { id: runId },
       data: {
         status,
         finishedAt: new Date(),
         candidateCount,
-        filteredCount,
-        errorSummary: finalResults
-          .filter((result) => result.status === "failed")
-          .map((result) => `${result.source}: ${result.errorMessage}`)
-          .join("; ") || null
+        acceptedCount: { increment: aiAnalysis.acceptedCount },
+        filteredCount: filteredCount + aiAnalysis.filteredCount,
+        errorSummary: summarizeErrors(finalResults, aiAnalysis)
       }
     });
 
-    return { id: runId, status, candidateCount, sources: finalResults };
+    return {
+      id: runId,
+      status,
+      candidateCount,
+      acceptedCount: aiAnalysis.acceptedCount,
+      filteredCount: filteredCount + aiAnalysis.filteredCount,
+      aiAnalysis,
+      sources: finalResults
+    };
   } catch (error) {
     try {
       await prisma.sourceRun.updateMany({
@@ -370,7 +454,7 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       data: {
         status: "failed",
         finishedAt: new Date(),
-        errorSummary: errorSummary(error)
+        errorSummary: `${errorCode(error, "RUNNER_ERROR")}:1`
       }
     });
     throw error;

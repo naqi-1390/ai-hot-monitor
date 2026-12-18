@@ -13,6 +13,17 @@ function uniqueError(code = "P2002") {
   return error;
 }
 
+function applyData(target, data) {
+  for (const [field, value] of Object.entries(data)) {
+    if (value && typeof value === "object" && Number.isInteger(value.increment)) {
+      target[field] = (target[field] ?? 0) + value.increment;
+    } else {
+      target[field] = value;
+    }
+  }
+  return target;
+}
+
 function createFakePrisma() {
   const items = new Map();
   const relations = new Set();
@@ -49,13 +60,12 @@ function createFakePrisma() {
         return { count: 1 };
       },
       findUnique: async () => run,
-      update: async ({ data }) => Object.assign(run, data)
+      update: async ({ data }) => applyData(run, data)
     },
     sourceRun: {
       update: async ({ where, data }) => {
         const sourceRun = sourceRuns.find((item) => item.id === where.id);
-        Object.assign(sourceRun, data);
-        return sourceRun;
+        return applyData(sourceRun, data);
       }
     },
     contentItem: {
@@ -64,7 +74,12 @@ function createFakePrisma() {
         if (items.has(key)) {
           throw uniqueError();
         }
-        const item = { id: `item-${items.size + 1}`, ...data };
+        const item = {
+          id: `item-${items.size + 1}`,
+          processingStatus: "raw",
+          fetchedAt: new Date(),
+          ...data
+        };
         items.set(key, item);
         if (data.runItems?.create?.sourceRun?.connect?.id) {
           relations.add(`${data.runItems.create.sourceRun.connect.id}:${item.id}`);
@@ -73,7 +88,29 @@ function createFakePrisma() {
       },
       findUnique: async ({ where }) => items.get(
         `${where.source_sourceItemKey.source}:${where.source_sourceItemKey.sourceItemKey}`
-      )
+      ),
+      findMany: async ({ where, orderBy, take }) => [...items.values()]
+        .filter((item) => item.processingStatus === where.processingStatus)
+        .sort((left, right) => (
+          new Date(left.fetchedAt).getTime() - new Date(right.fetchedAt).getTime()
+          || left.id.localeCompare(right.id)
+        ))
+        .slice(0, take)
+        .map(({ id, source, title, content, url, publishedAt }) => ({
+          id,
+          source,
+          title,
+          content,
+          url,
+          publishedAt
+        })),
+      count: async ({ where }) => [...items.values()]
+        .filter((item) => item.processingStatus === where.processingStatus)
+        .length,
+      update: async ({ where, data }) => {
+        const item = [...items.values()].find((candidate) => candidate.id === where.id);
+        return applyData(item, data);
+      }
     },
     sourceRunItem: {
       create: async ({ data }) => {
@@ -133,6 +170,9 @@ test("run status excludes skipped sources when calculating failures", () => {
   assert.equal(summarizeRunStatus(["failed", "empty", "skipped"]), "partial");
   assert.equal(summarizeRunStatus(["succeeded", "empty", "skipped"]), "succeeded");
   assert.equal(summarizeRunStatus(["skipped", "skipped"]), "succeeded");
+  assert.equal(summarizeRunStatus(["succeeded", "empty"], { aiErrorCount: 1 }), "partial");
+  assert.equal(summarizeRunStatus(["succeeded"], { remainingCount: 1 }), "partial");
+  assert.equal(summarizeRunStatus(["failed", "failed", "skipped"], { aiErrorCount: 3 }), "failed");
   assert.throws(() => summarizeRunStatus([]), /terminal source statuses/);
   assert.throws(() => summarizeRunStatus(["running"]), /terminal source statuses/);
 });
@@ -188,4 +228,88 @@ test("queued execution uses the keyword snapshot and counts idempotent conflicts
   assert.equal(sourceRuns.find(({ source }) => source === "bing").status, "skipped");
   assert.equal(sourceRuns.find(({ source }) => source === "hackernews").status, "failed");
   assert.equal(processingContextLoads, 1);
+});
+
+test("AI failures preserve source status and write only error codes and counts to the run", async () => {
+  const { prisma, run, sourceRuns, items } = createFakePrisma();
+  const adapters = SOURCE_NAMES.map((source) => ({
+    source,
+    fetch: async () => source === "twitter"
+      ? [{ title: "OpenAI headline", externalId: "ai-item" }]
+      : []
+  }));
+  const result = await executeQueuedCollectionRun(prisma, run.id, {
+    adapters,
+    expandKeywords: async (_database, runKeywords) => runKeywords.map((keyword) => ({
+      keywordId: keyword.keywordId,
+      termSnapshot: keyword.termSnapshot,
+      terms: [keyword.termSnapshot]
+    })),
+    processItems: async (database, newItems) => {
+      for (const item of newItems) {
+        await database.contentItem.update({
+          where: { id: item.id },
+          data: { processingStatus: "matched" }
+        });
+      }
+      return { matchedCount: newItems.length, duplicateCount: 0, filteredCount: 0 };
+    },
+    analyzeItems: async () => ({
+      bySource: {},
+      acceptedCount: 0,
+      filteredCount: 0,
+      errorCounts: { AI_API_KEY_MISSING: 1 },
+      remainingCount: 2
+    })
+  });
+
+  const item = [...items.values()][0];
+  assert.equal(result.status, "partial");
+  assert.equal(run.errorSummary, "AI_API_KEY_MISSING:1; AI_RUN_LIMIT:2");
+  assert.equal(sourceRuns.find(({ source }) => source === "twitter").status, "succeeded");
+  assert.equal(item.processingStatus, "matched");
+  assert.equal(run.errorSummary.includes("secret"), false);
+});
+
+test("hotspot AI counts update analyzed and accepted counters without changing source status", async () => {
+  const { prisma, run, sourceRuns, items } = createFakePrisma();
+  const adapters = SOURCE_NAMES.map((source) => ({
+    source,
+    fetch: async () => source === "twitter" ? [{ title: "OpenAI headline" }] : []
+  }));
+  const result = await executeQueuedCollectionRun(prisma, run.id, {
+    adapters,
+    expandKeywords: async (_database, runKeywords) => runKeywords.map((keyword) => ({
+      keywordId: keyword.keywordId,
+      termSnapshot: keyword.termSnapshot,
+      terms: [keyword.termSnapshot]
+    })),
+    processItems: async (database, newItems) => {
+      for (const item of newItems) {
+        await database.contentItem.update({
+          where: { id: item.id },
+          data: { processingStatus: "matched" }
+        });
+      }
+      return { matchedCount: newItems.length, duplicateCount: 0, filteredCount: 0 };
+    },
+    analyzeItems: async () => {
+      const item = [...items.values()][0];
+      item.processingStatus = "hotspot";
+      return {
+        bySource: { twitter: { analyzedCount: 1, acceptedCount: 1 } },
+        acceptedCount: 1,
+        filteredCount: 0,
+        errorCounts: {},
+        remainingCount: 0
+      };
+    }
+  });
+
+  const twitter = sourceRuns.find(({ source }) => source === "twitter");
+  assert.equal(result.status, "succeeded");
+  assert.equal(run.acceptedCount, 1);
+  assert.equal(twitter.status, "succeeded");
+  assert.equal(twitter.analyzedCount, 1);
+  assert.equal(twitter.acceptedCount, 1);
 });

@@ -174,7 +174,7 @@ test("startup marks interrupted runs and unfinished sources failed before resumi
   });
 
   assert.equal(runs[0].status, "failed");
-  assert.match(runs[0].errorSummary, /^RUN_INTERRUPTED:/);
+  assert.equal(runs[0].errorSummary, "RUN_INTERRUPTED:1");
   assert.equal(sourceRuns[0].status, "succeeded");
   assert.equal(sourceRuns[1].status, "failed");
   assert.equal(sourceRuns[2].status, "failed");
