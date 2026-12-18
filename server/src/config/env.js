@@ -16,6 +16,23 @@ function readBoolean(name, fallback) {
   throw new Error(`${name} must be "true" or "false".`);
 }
 
+function readInteger(name, fallback, min, max) {
+  const rawValue = process.env[name];
+  if (rawValue === undefined) {
+    return fallback;
+  }
+
+  if (!/^\d+$/.test(rawValue)) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+
+  const value = Number(rawValue);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+  return value;
+}
+
 const port = Number(process.env.PORT ?? 3001);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("PORT must be an integer between 1 and 65535.");
@@ -26,5 +43,9 @@ export const env = Object.freeze({
   clientUrl: process.env.CLIENT_URL ?? "http://localhost:5173",
   databaseUrl: process.env.DATABASE_URL ?? "file:./dev.db",
   cronEnabled: readBoolean("CRON_ENABLED", true),
-  cronExpression: process.env.CRON_EXPRESSION ?? "0 */30 * * * *"
+  cronExpression: process.env.CRON_EXPRESSION ?? "0 */30 * * * *",
+  sourceTimeoutMs: readInteger("SOURCE_TIMEOUT_MS", 10000, 100, 120000),
+  sourceMaxItems: readInteger("SOURCE_MAX_ITEMS", 100, 1, 500),
+  hnMaxStories: readInteger("HN_MAX_STORIES", 100, 1, 500),
+  twitterApiIoKey: process.env.TWITTERAPI_IO_KEY ?? ""
 });

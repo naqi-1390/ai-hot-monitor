@@ -18,6 +18,7 @@ model Keyword {
   deletedAt              DateTime?
   variants               KeywordVariant[]
   matches                KeywordMatch[]
+  runs                   CollectionRunKeyword[]
 }
 
 model KeywordVariant {
@@ -37,8 +38,9 @@ model KeywordVariant {
 model CollectionRun {
   id             String      @id @default(cuid())
   triggerType    String
-  status         String      @default("running")
-  startedAt      DateTime    @default(now())
+  status         String      @default("queued")
+  createdAt      DateTime    @default(now())
+  startedAt      DateTime?
   finishedAt     DateTime?
   keywordCount   Int         @default(0)
   candidateCount Int         @default(0)
@@ -46,6 +48,19 @@ model CollectionRun {
   filteredCount  Int         @default(0)
   errorSummary   String?
   sources        SourceRun[]
+  keywords       CollectionRunKeyword[]
+}
+
+model CollectionRunKeyword {
+  id        String        @id @default(cuid())
+  runId     String
+  keywordId String
+  createdAt DateTime      @default(now())
+  run       CollectionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  keyword   Keyword       @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, keywordId])
+  @@index([keywordId])
 }
 
 model SourceRun {
@@ -54,6 +69,7 @@ model SourceRun {
   source         String
   status         String          @default("pending")
   fetchedCount   Int             @default(0)
+  duplicateCount Int             @default(0)
   matchedCount   Int             @default(0)
   analyzedCount  Int             @default(0)
   acceptedCount  Int             @default(0)
@@ -71,6 +87,7 @@ model SourceRun {
 model ContentItem {
   id                String           @id @default(cuid())
   source            String
+  sourceItemKey     String
   externalId        String?
   title             String
   content           String?
@@ -101,6 +118,7 @@ model ContentItem {
   @@index([source, publishedAt])
   @@index([processingStatus, importance])
   @@index([exactFingerprint])
+  @@unique([source, sourceItemKey])
 }
 
 model KeywordMatch {

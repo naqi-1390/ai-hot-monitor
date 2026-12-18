@@ -1,17 +1,9 @@
 import { createServer } from "node:http";
 import cron from "node-cron";
-import { PrismaClient } from "@prisma/client";
 import { Server as SocketServer } from "socket.io";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
-
-const prisma = new PrismaClient({
-  datasources: {
-    db: {
-      url: env.databaseUrl
-    }
-  }
-});
+import { prisma } from "./lib/prisma.js";
 const app = createApp(prisma);
 const httpServer = createServer(app);
 
