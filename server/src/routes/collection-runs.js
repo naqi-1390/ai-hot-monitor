@@ -3,7 +3,8 @@ import { validationError } from "../lib/api-error.js";
 import {
   createCollectionRun,
   getCollectionRun,
-  listCollectionRuns
+  listCollectionRuns,
+  launchCollectionRun
 } from "../services/collection-runs.js";
 
 const runStatuses = new Set(["queued", "running", "succeeded", "partial", "failed"]);
@@ -55,6 +56,7 @@ export function createCollectionRunsRouter(prisma) {
 
   router.post("/", async (request, response) => {
     const run = await createCollectionRun(prisma, parseKeywordIds(request.body));
+    launchCollectionRun(prisma, run.id);
     response.status(202).json({
       data: {
         id: run.id,

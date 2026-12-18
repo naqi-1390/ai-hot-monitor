@@ -1,13 +1,8 @@
 import { ApiError, notFound } from "../lib/api-error.js";
+import { SOURCE_NAMES } from "../adapters/contract.js";
+import { executeQueuedCollectionRun } from "./source-runner.js";
 
-export const SOURCES = Object.freeze([
-  "twitter",
-  "bing",
-  "hackernews",
-  "baidu",
-  "bilibili",
-  "weibo"
-]);
+export const SOURCES = SOURCE_NAMES;
 
 let createQueue = Promise.resolve();
 
@@ -71,6 +66,7 @@ export async function createCollectionRun(prisma, keywordIds) {
         },
         keywords: {
           create: selectedKeywords.map((keyword) => ({
+            termSnapshot: keyword.term,
             keyword: {
               connect: { id: keyword.id }
             }
@@ -80,10 +76,9 @@ export async function createCollectionRun(prisma, keywordIds) {
       include: {
         sources: true,
         keywords: {
-          include: {
-            keyword: {
-              select: { id: true, term: true }
-            }
+          select: {
+            keywordId: true,
+            termSnapshot: true
           }
         }
       }
@@ -117,10 +112,9 @@ export async function getCollectionRun(prisma, id) {
         orderBy: { source: "asc" }
       },
       keywords: {
-        include: {
-          keyword: {
-            select: { id: true, term: true }
-          }
+        select: {
+          keywordId: true,
+          termSnapshot: true
         }
       }
     }
@@ -132,6 +126,29 @@ export async function getCollectionRun(prisma, id) {
 
   return {
     ...run,
-    keywords: run.keywords.map(({ keyword }) => keyword)
+    keywords: run.keywords.map(({ keywordId, termSnapshot }) => ({
+      id: keywordId,
+      term: termSnapshot
+    }))
   };
+}
+
+export function launchCollectionRun(prisma, runId) {
+  setImmediate(() => {
+    executeQueuedCollectionRun(prisma, runId).catch((error) => {
+      console.error(`Collection run ${runId} failed:`, error);
+    });
+  });
+}
+
+export async function resumeQueuedCollectionRuns(prisma) {
+  const queuedRuns = await prisma.collectionRun.findMany({
+    where: { status: "queued" },
+    select: { id: true },
+    orderBy: { createdAt: "asc" }
+  });
+
+  for (const run of queuedRuns) {
+    launchCollectionRun(prisma, run.id);
+  }
 }

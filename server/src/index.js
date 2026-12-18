@@ -4,6 +4,7 @@ import { Server as SocketServer } from "socket.io";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
+import { resumeQueuedCollectionRuns } from "./services/collection-runs.js";
 const app = createApp(prisma);
 const httpServer = createServer(app);
 
@@ -30,6 +31,9 @@ if (env.cronEnabled) {
 
 httpServer.listen(env.port, () => {
   console.info(`Server listening on http://localhost:${env.port}`);
+  resumeQueuedCollectionRuns(prisma).catch((error) => {
+    console.error("Could not resume queued collection runs:", error);
+  });
 });
 
 async function shutdown() {

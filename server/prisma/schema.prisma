@@ -52,12 +52,13 @@ model CollectionRun {
 }
 
 model CollectionRunKeyword {
-  id        String        @id @default(cuid())
-  runId     String
-  keywordId String
-  createdAt DateTime      @default(now())
-  run       CollectionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
-  keyword   Keyword       @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  id          String        @id @default(cuid())
+  runId       String
+  keywordId   String
+  termSnapshot String
+  createdAt   DateTime      @default(now())
+  run         CollectionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  keyword     Keyword       @relation(fields: [keywordId], references: [id], onDelete: Cascade)
 
   @@unique([runId, keywordId])
   @@index([keywordId])
