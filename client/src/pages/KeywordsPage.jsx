@@ -38,6 +38,22 @@ export default function KeywordsPage() {
     };
   }, [refreshKey]);
 
+  useEffect(() => {
+    if (!confirmingDelete || busyId === confirmingDelete.id) {
+      return undefined;
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setConfirmingDelete(null);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busyId, confirmingDelete]);
+
   async function saveKeyword(values) {
     if (editing?.id) {
       await updateKeyword(editing.id, values);

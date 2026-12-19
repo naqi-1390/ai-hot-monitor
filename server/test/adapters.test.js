@@ -217,7 +217,7 @@ test("Bilibili fetches the public popular list once and maps source fields", asy
   assert.equal(items.length, 1);
   assert.equal(items[0].externalId, "BV1V1U4zTEuS");
   assert.equal(items[0].title, "在这个世界上，满10岁时，你会被锁在门外【AI全民制作人】");
-  assert.equal(items[0].content, "-");
+  assert.equal(items[0].content, null);
   assert.equal(items[0].author, "CZKP");
   assert.equal(items[0].url, "https://b23.tv/BV1V1U4zTEuS");
   assert.equal(items[0].publishedAt.toISOString(), "2026-12-17T17:11:54.000Z");
@@ -317,6 +317,49 @@ test("Weibo fetches hot search once and sends only the allowed public headers", 
   assert.equal(items[0].externalId, "日本上空出现大量乌鸦宛如末日景象");
   assert.equal(items[0].title, "日本上空出现大量乌鸦宛如末日景象");
   assert.equal(items[0].url, "https://s.weibo.com/weibo?q=%23%E6%97%A5%E6%9C%AC%E4%B8%8A%E7%A9%BA%E5%87%BA%E7%8E%B0%E5%A4%A7%E9%87%8F%E4%B9%8C%E9%B8%A6%E5%AE%9B%E5%A6%82%E6%9C%AB%E6%97%A5%E6%99%AF%E8%B1%A1%23");
+});
+
+test("Weibo title always uses word while note remains in the raw payload", async () => {
+  const adapter = createWeiboAdapter({
+    fetchImpl: async () => fakeResponse(JSON.stringify({
+      ok: 1,
+      data: {
+        realtime: [{
+          word: "topic word",
+          note: "display note",
+          word_scheme: "#topic word#"
+        }]
+      }
+    }))
+  });
+
+  const items = await adapter.fetch({ signal: new AbortController().signal });
+
+  assert.equal(items[0].title, "topic word");
+  assert.equal(items[0].rawPayload.note, "display note");
+});
+
+test("Bilibili dash and whitespace descriptions normalize to null content", async (t) => {
+  for (const [description, name] of [["-", "dash"], ["   ", "whitespace"]]) {
+    await t.test(name, async () => {
+      const adapter = createBilibiliAdapter({
+        maxItems: 1,
+        fetchImpl: async () => fakeResponse(JSON.stringify({
+          code: 0,
+          data: {
+            list: [{
+              bvid: "BV123",
+              title: "Video title",
+              desc: description
+            }]
+          }
+        }))
+      });
+
+      const items = await adapter.fetch({ signal: new AbortController().signal });
+      assert.equal(items[0].content, null);
+    });
+  }
 });
 
 test("valid empty public lists return empty arrays while malformed JSON structures fail", async (t) => {

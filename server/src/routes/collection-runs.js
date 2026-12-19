@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { validationError } from "../lib/api-error.js";
+import { collectionCreatedPayload } from "../services/realtime.js";
 import {
   createCollectionRun,
   getCollectionRun,
@@ -61,12 +62,7 @@ export function createCollectionRunsRouter(prisma, {
   router.post("/", async (request, response) => {
     const run = await createRun(prisma, parseKeywordIds(request.body));
     try {
-      emit("collection:created", {
-        runId: run.id,
-        status: run.status,
-        triggerType: run.triggerType,
-        createdAt: run.createdAt instanceof Date ? run.createdAt.toISOString() : run.createdAt
-      });
+      emit("collection:created", collectionCreatedPayload(run));
     } catch (error) {
       console.error("Could not emit collection-created event.", error);
     }

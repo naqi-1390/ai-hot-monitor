@@ -5,6 +5,7 @@ import { createApp } from "../src/app.js";
 import { ApiError } from "../src/lib/api-error.js";
 import {
   attachRealtimeRooms,
+  collectionCreatedPayload,
   emitRealtime
 } from "../src/services/realtime.js";
 
@@ -54,21 +55,24 @@ test("hotspot event targets runs and notifications; run events target runs", () 
 
 test("manual run creation emits only after persistence and rejects triggerType in the request", async () => {
   const order = [];
+  const run = {
+    id: "run-1",
+    status: "queued",
+    triggerType: "manual",
+    createdAt: new Date("2026-12-19T10:00:00Z")
+  };
+  let createdPayload;
   const app = createApp({}, {
     createRun: async (_prisma, keywordIds) => {
       order.push("persist");
       assert.equal(keywordIds, undefined);
-      return {
-        id: "run-1",
-        status: "queued",
-        triggerType: "manual",
-        createdAt: new Date("2026-12-19T10:00:00Z")
-      };
+      return run;
     },
     emit: (event, payload) => {
       order.push("emit");
       assert.equal(event, "collection:created");
       assert.equal(payload.triggerType, "manual");
+      createdPayload = payload;
     },
     launch: () => order.push("launch")
   });
@@ -77,6 +81,7 @@ test("manual run creation emits only after persistence and rejects triggerType i
     const response = await fetch(`${baseUrl}/api/collection-runs`, { method: "POST" });
     assert.equal(response.status, 202);
     assert.deepEqual(order, ["persist", "emit", "launch"]);
+    assert.deepEqual(createdPayload, collectionCreatedPayload(run));
 
     const rejected = await fetch(`${baseUrl}/api/collection-runs`, {
       method: "POST",

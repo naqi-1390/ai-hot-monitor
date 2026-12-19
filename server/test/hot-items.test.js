@@ -112,6 +112,20 @@ test("默认分页只返回热点，列表内容截断且不泄漏原始字段",
   });
 });
 
+test("匹配关键词按 NFKC 和大小写去重并保留首个原始写法", async () => {
+  const item = makeItem({
+    matches: [
+      { matchedTerm: "AI" },
+      { matchedTerm: "ai" }
+    ]
+  });
+  const { prisma } = createHotPrisma({ items: [item] });
+
+  const result = await listHotItems(prisma, {});
+
+  assert.deepEqual(result.data[0].matchedKeywords, ["AI"]);
+});
+
 test("列表筛选组合为 AND，q 的通配符按字面量转义并参数化", async () => {
   const { prisma, calls } = createHotPrisma();
   await withServer(prisma, async (baseUrl) => {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatDateTime } from "../lib/presentation.js";
 
 export default function CollectionRunForm({ keywords, onCreate, onClose, onViewRuns }) {
@@ -7,6 +7,22 @@ export default function CollectionRunForm({ keywords, onCreate, onClose, onViewR
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [activeConflict, setActiveConflict] = useState(false);
+
+  useEffect(() => {
+    if (submitting) {
+      return undefined;
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, submitting]);
 
   function toggleKeyword(id) {
     setSelectedIds((current) => (

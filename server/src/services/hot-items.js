@@ -30,7 +30,7 @@ function mapMatchedKeywords(matches = []) {
 
   for (const match of matches) {
     const matchedTerm = typeof match.matchedTerm === "string" ? match.matchedTerm.trim() : "";
-    const normalized = matchedTerm.normalize("NFKC");
+    const normalized = matchedTerm.normalize("NFKC").toLowerCase();
     if (!normalized || seen.has(normalized)) {
       continue;
     }

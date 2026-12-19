@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getNotifications, markAllNotificationsRead, markNotificationRead } from "../api/notifications.js";
 import { formatDateTime, importanceLabel, sourceLabel } from "../lib/presentation.js";
 
-const REFRESH_INTERVAL_MS = 5000;
+const CLOSED_REFRESH_INTERVAL_MS = 30000;
+const OPEN_REFRESH_INTERVAL_MS = 5000;
 
 export default function NotificationBell({
   socket,
@@ -16,46 +17,135 @@ export default function NotificationBell({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const openRef = useRef(open);
+  const connectedRef = useRef(connected);
+  const timerRef = useRef(null);
+  const controllerRef = useRef(null);
+  const inFlightRef = useRef(false);
+  const refreshAgainRef = useRef(false);
+  const activeRef = useRef(false);
+  const generationRef = useRef(0);
+  const previousRefreshStateRef = useRef({
+    connected: null,
+    reconnectVersion: null,
+    refreshVersion: null,
+    open: null
+  });
+  const refreshRef = useRef(null);
+  const scheduleRef = useRef(null);
 
-  useEffect(() => {
-    let active = true;
-    let timer;
-    let controller;
+  openRef.current = open;
+  connectedRef.current = connected;
 
-    async function refresh() {
-      controller = new AbortController();
-      try {
-        const result = await getNotifications({ page: 1, pageSize: 10 }, {
-          signal: controller.signal
-        });
-        if (!active) {
-          return;
-        }
+  function scheduleRefresh() {
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (!activeRef.current || connectedRef.current) {
+      return;
+    }
+
+    const interval = openRef.current
+      ? OPEN_REFRESH_INTERVAL_MS
+      : CLOSED_REFRESH_INTERVAL_MS;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      refreshRef.current?.();
+    }, interval);
+  }
+  scheduleRef.current = scheduleRefresh;
+
+  async function refreshNotifications() {
+    if (!activeRef.current) {
+      return;
+    }
+    if (inFlightRef.current) {
+      refreshAgainRef.current = true;
+      return;
+    }
+
+    inFlightRef.current = true;
+    const controller = new AbortController();
+    const generation = generationRef.current;
+    controllerRef.current = controller;
+
+    try {
+      const result = await getNotifications({ page: 1, pageSize: 10 }, {
+        signal: controller.signal
+      });
+      if (activeRef.current && generation === generationRef.current) {
         setNotifications(result.data);
         setUnreadCount(result.meta.unreadCount);
         setError(null);
-      } catch (requestError) {
-        if (active && requestError.name !== "AbortError") {
-          setError(requestError.message);
-        }
-      } finally {
-        if (active) {
-          setLoading(false);
-          if (!connected) {
-            timer = setTimeout(refresh, REFRESH_INTERVAL_MS);
-          }
-        }
+      }
+    } catch (requestError) {
+      if (
+        activeRef.current
+        && generation === generationRef.current
+        && requestError.name !== "AbortError"
+      ) {
+        setError(requestError.message);
+      }
+    } finally {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+        inFlightRef.current = false;
+      }
+      if (!activeRef.current || generation !== generationRef.current) {
+        return;
+      }
+
+      setLoading(false);
+      if (refreshAgainRef.current) {
+        refreshAgainRef.current = false;
+        refreshRef.current?.();
+      } else if (!connectedRef.current) {
+        scheduleRef.current?.();
       }
     }
+  }
+  refreshRef.current = refreshNotifications;
 
-    setLoading(true);
-    refresh();
+  useEffect(() => {
+    activeRef.current = true;
     return () => {
-      active = false;
-      clearTimeout(timer);
-      controller?.abort();
+      activeRef.current = false;
+      generationRef.current += 1;
+      clearTimeout(timerRef.current);
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      inFlightRef.current = false;
+      refreshAgainRef.current = false;
+      previousRefreshStateRef.current = {
+        connected: null,
+        reconnectVersion: null,
+        refreshVersion: null,
+        open: null
+      };
     };
-  }, [connected, reconnectVersion, refreshVersion]);
+  }, []);
+
+  useEffect(() => {
+    const previous = previousRefreshStateRef.current;
+    const shouldRefresh = previous.connected === null
+      || previous.connected !== connected
+      || previous.reconnectVersion !== reconnectVersion
+      || previous.refreshVersion !== refreshVersion
+      || (open && previous.open === false);
+    previousRefreshStateRef.current = {
+      connected,
+      reconnectVersion,
+      refreshVersion,
+      open
+    };
+
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (shouldRefresh) {
+      refreshRef.current?.();
+    } else if (!connected && !inFlightRef.current) {
+      scheduleRef.current?.();
+    }
+  }, [connected, open, reconnectVersion, refreshVersion]);
 
   useEffect(() => {
     if (!socket) {

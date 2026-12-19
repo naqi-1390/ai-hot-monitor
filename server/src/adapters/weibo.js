@@ -35,7 +35,7 @@ export function createWeiboAdapter({ fetchImpl = globalThis.fetch, maxItems = 10
         url.searchParams.set("q", searchTerm);
         return normalizeRawItem("weibo", {
           externalId: item.word,
-          title: typeof item.note === "string" && item.note.trim() ? item.note : item.word,
+          title: item.word,
           url: url.toString(),
           rawPayload: item
         });

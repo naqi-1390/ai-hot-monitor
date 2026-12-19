@@ -38,6 +38,7 @@ function toRawItem(item) {
   const fallbackUrl = bvid
     ? `https://www.bilibili.com/video/${encodeURIComponent(bvid)}`
     : (aid ? `https://www.bilibili.com/video/av${encodeURIComponent(aid)}` : null);
+  const description = typeof item.desc === "string" ? item.desc.trim() : "";
   const publishedAt = Number.isFinite(Number(item.pubdate)) && Number(item.pubdate) > 0
     ? new Date(Number(item.pubdate) * 1000)
     : null;
@@ -45,7 +46,7 @@ function toRawItem(item) {
   return {
     externalId,
     title: item.title,
-    content: typeof item.desc === "string" ? item.desc : null,
+    content: description && description !== "-" ? item.desc : null,
     url: typeof item.short_link_v2 === "string" && item.short_link_v2
       ? item.short_link_v2
       : fallbackUrl,
