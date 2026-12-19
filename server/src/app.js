@@ -1,12 +1,16 @@
 import express from "express";
 import { ApiError } from "./lib/api-error.js";
 import { createCollectionRunsRouter } from "./routes/collection-runs.js";
+import { createDashboardRouter } from "./routes/dashboard.js";
+import { createHotItemsRouter } from "./routes/hot-items.js";
 import { createKeywordsRouter } from "./routes/keywords.js";
 
 export function createApp(prisma) {
   const app = express();
 
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/hot-items", createHotItemsRouter(prisma));
+  app.use("/api/dashboard", createDashboardRouter(prisma));
   app.use("/api/keywords", createKeywordsRouter(prisma));
   app.use("/api/collection-runs", createCollectionRunsRouter(prisma));
 
