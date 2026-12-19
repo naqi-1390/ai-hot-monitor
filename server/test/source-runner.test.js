@@ -259,14 +259,14 @@ test("AI failures preserve source status and write only error codes and counts t
       bySource: {},
       acceptedCount: 0,
       filteredCount: 0,
-      errorCounts: { AI_API_KEY_MISSING: 1 },
+      errorCounts: { AI_INSUFFICIENT_CREDITS: 1 },
       remainingCount: 2
     })
   });
 
   const item = [...items.values()][0];
   assert.equal(result.status, "partial");
-  assert.equal(run.errorSummary, "AI_API_KEY_MISSING:1; AI_RUN_LIMIT:2");
+  assert.equal(run.errorSummary, "AI_INSUFFICIENT_CREDITS:1; AI_RUN_LIMIT:2");
   assert.equal(sourceRuns.find(({ source }) => source === "twitter").status, "succeeded");
   assert.equal(item.processingStatus, "matched");
   assert.equal(run.errorSummary.includes("secret"), false);

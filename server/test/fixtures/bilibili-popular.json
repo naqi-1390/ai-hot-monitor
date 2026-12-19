@@ -1,0 +1,27 @@
+{
+  "_capture": {
+    "date": "2026-12-20",
+    "url": "https://api.bilibili.com/x/web-interface/popular?ps=20&pn=1",
+    "httpStatus": 200,
+    "contentType": "application/json; charset=utf-8"
+  },
+  "response": {
+    "code": 0,
+    "message": "OK",
+    "data": {
+      "list": [
+        {
+          "bvid": "BV1V1U4zTEuS",
+          "title": "在这个世界上，满10岁时，你会被锁在门外【AI全民制作人】",
+          "desc": "-",
+          "short_link_v2": "https://b23.tv/BV1V1U4zTEuS",
+          "pubdate": 1797527514,
+          "owner": {
+            "name": "CZKP"
+          }
+        }
+      ],
+      "no_more": false
+    }
+  }
+}

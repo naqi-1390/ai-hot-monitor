@@ -1,36 +1,45 @@
-import { normalizeRawItem } from "./contract.js";
-import { fetchText } from "./http-client.js";
-import { assertPublicPage, extractAnchors } from "./html.js";
+import { normalizeRawItem, SourceAdapterError } from "./contract.js";
+import {
+  assertPublicPayloadAllowed,
+  fetchPublicJson,
+  publicJsonHeaders
+} from "./public-json.js";
 
-const endpoint = "https://s.weibo.com/top/summary";
+const endpoint = "https://weibo.com/ajax/side/hotSearch";
+const referer = "https://weibo.com/";
 
 export function createWeiboAdapter({ fetchImpl = globalThis.fetch, maxItems = 100 } = {}) {
   return {
     source: "weibo",
     async fetch({ signal }) {
-      const html = await fetchText(endpoint, {
+      const payload = await fetchPublicJson("weibo", "微博", endpoint, {
         fetchImpl,
         signal,
-        headers: { Accept: "text/html,application/xhtml+xml" }
+        headers: publicJsonHeaders(referer, {
+          "X-Requested-With": "XMLHttpRequest"
+        })
       });
-      assertPublicPage(html, "微博");
+      assertPublicPayloadAllowed("weibo", "微博", payload);
+      if (payload?.ok !== 1 || !Array.isArray(payload.data?.realtime)) {
+        throw new SourceAdapterError("WEIBO_INVALID_RESPONSE", "微博热搜接口响应结构无效。");
+      }
 
-      return extractAnchors(html, endpoint, ({ url }) => (
-        url.hostname === "s.weibo.com"
-        && url.pathname === "/weibo"
-        && url.searchParams.has("q")
-      ))
-        .slice(0, maxItems)
-        .map((result) => normalizeRawItem("weibo", {
-          externalId: new URL(result.url).searchParams.get("q"),
-          title: result.text,
-          url: result.url,
-          rawPayload: {
-            title: result.text,
-            url: result.url,
-            page: "public-hot-search"
-          }
-        }));
+      return payload.data.realtime.slice(0, maxItems).map((item) => {
+        if (!item || typeof item.word !== "string" || !item.word.trim()) {
+          throw new SourceAdapterError("WEIBO_INVALID_RESPONSE", "微博热搜条目缺少关键词。");
+        }
+        const url = new URL("https://s.weibo.com/weibo");
+        const searchTerm = typeof item.word_scheme === "string" && item.word_scheme.trim()
+          ? item.word_scheme
+          : item.word;
+        url.searchParams.set("q", searchTerm);
+        return normalizeRawItem("weibo", {
+          externalId: item.word,
+          title: typeof item.note === "string" && item.note.trim() ? item.note : item.word,
+          url: url.toString(),
+          rawPayload: item
+        });
+      });
     }
   };
 }

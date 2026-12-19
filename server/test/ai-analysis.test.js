@@ -94,7 +94,7 @@ test("strict schema success validates, trims, anchors the title, and stores only
   let request;
   const result = await analyzeMatchedContentItems(prisma, {
     apiKey: "test-secret",
-    model: "deepseek/deepseek-v3.2",
+    model: "deepseek/deepseek-v4.1-flash",
     keywords,
     fetchImpl: async (url, options) => {
       request = { url, options, body: JSON.parse(options.body) };
@@ -104,7 +104,7 @@ test("strict schema success validates, trims, anchors the title, and stores only
 
   const item = items.get("item-1");
   assert.equal(request.url, "https://openrouter.ai/api/v1/chat/completions");
-  assert.equal(request.body.model, "deepseek/deepseek-v3.2");
+  assert.equal(request.body.model, "deepseek/deepseek-v4.1-flash");
   assert.equal(request.body.temperature, 0.1);
   assert.equal(request.body.max_tokens, 1200);
   assert.equal(request.body.response_format.type, "json_schema");
@@ -372,8 +372,9 @@ test("missing key makes no request and preserves matched records without analysi
   assert.deepEqual(result.errorCounts, { AI_API_KEY_MISSING: 1 });
 });
 
-test("401, 429, 5xx, network errors, and timeouts preserve matched records", async (t) => {
+test("402, 401, 429, 5xx, network errors, and timeouts preserve matched records", async (t) => {
   const cases = [
+    ["402", async () => new Response("{}", { status: 402 }), "AI_INSUFFICIENT_CREDITS"],
     ["401", async () => new Response("{}", { status: 401 }), "AI_UNAUTHORIZED"],
     ["429", async () => new Response("{}", { status: 429 }), "AI_RATE_LIMITED"],
     ["5xx", async () => new Response("{}", { status: 503 }), "AI_PROVIDER_ERROR"],

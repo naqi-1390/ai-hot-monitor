@@ -1,51 +1,62 @@
-import { normalizeRawItem } from "./contract.js";
-import { fetchText, mapWithConcurrency } from "./http-client.js";
-import { assertPublicPage, extractAnchors } from "./html.js";
+import { normalizeRawItem, SourceAdapterError } from "./contract.js";
+import {
+  assertPublicPayloadAllowed,
+  fetchPublicJson,
+  publicJsonHeaders
+} from "./public-json.js";
 
-const endpoint = "https://www.baidu.com/s";
+const endpoint = "https://top.baidu.com/api/board";
+const referer = "https://top.baidu.com/board?tab=realtime";
+
+function readHotItems(payload) {
+  if (payload?.success !== true || !Array.isArray(payload.data?.cards)) {
+    throw new SourceAdapterError("BAIDU_INVALID_RESPONSE", "百度热榜响应结构无效。");
+  }
+
+  const items = [];
+  for (const card of payload.data.cards) {
+    if (!card || !Array.isArray(card.content)) {
+      throw new SourceAdapterError("BAIDU_INVALID_RESPONSE", "百度热榜卡片结构无效。");
+    }
+    for (const section of card.content) {
+      if (!section || !Array.isArray(section.content)) {
+        throw new SourceAdapterError("BAIDU_INVALID_RESPONSE", "百度热榜内容分组结构无效。");
+      }
+      for (const row of section.content) {
+        if (!row || typeof row.word !== "string" || !row.word.trim()) {
+          throw new SourceAdapterError("BAIDU_INVALID_RESPONSE", "百度热榜条目结构无效。");
+        }
+        items.push(row);
+      }
+    }
+  }
+  return items;
+}
 
 export function createBaiduAdapter({ fetchImpl = globalThis.fetch, maxItems = 100 } = {}) {
   return {
     source: "baidu",
-    async fetch({ keywords, signal }) {
-      const pages = await mapWithConcurrency(keywords, 3, async (keyword) => {
-        const url = new URL(endpoint);
-        url.searchParams.set("wd", keyword);
-        url.searchParams.set("rn", String(Math.min(maxItems, 50)));
+    async fetch({ signal }) {
+      const url = new URL(endpoint);
+      url.searchParams.set("platform", "wise");
+      url.searchParams.set("tab", "realtime");
 
-        const html = await fetchText(url, {
-          fetchImpl,
-          signal,
-          headers: { Accept: "text/html,application/xhtml+xml" }
-        });
-        assertPublicPage(html, "百度");
-        return extractAnchors(html, url, ({ attributes, url: resultUrl }) => (
-          attributes.class?.includes("c-title-text") === true
-          || (resultUrl.hostname.endsWith("baidu.com")
-            && resultUrl.pathname.includes("/link")
-            && resultUrl.searchParams.has("url"))
-        ));
+      const payload = await fetchPublicJson("baidu", "百度", url, {
+        fetchImpl,
+        signal,
+        headers: publicJsonHeaders(referer)
       });
+      assertPublicPayloadAllowed("baidu", "百度", payload);
 
-      const items = [];
-      for (const page of pages) {
-        for (const result of page) {
-          items.push(normalizeRawItem("baidu", {
-            externalId: new URL(result.url).searchParams.get("url") ?? result.url,
-            title: result.text,
-            url: result.url,
-            rawPayload: {
-              title: result.text,
-              url: result.url,
-              page: "public-search"
-            }
-          }));
-          if (items.length >= maxItems) {
-            return items.slice(0, maxItems);
-          }
-        }
-      }
-      return items;
+      const rawItems = readHotItems(payload);
+
+      return rawItems.slice(0, maxItems).map((item) => normalizeRawItem("baidu", {
+        externalId: typeof item.url === "string" && item.url ? item.url : item.word,
+        title: item.word,
+        content: typeof item.desc === "string" ? item.desc : null,
+        url: typeof item.url === "string" ? item.url : null,
+        rawPayload: item
+      }));
     }
   };
 }

@@ -1,0 +1,27 @@
+{
+  "_capture": {
+    "date": "2026-12-20",
+    "url": "https://top.baidu.com/api/board?platform=wise&tab=realtime",
+    "httpStatus": 200,
+    "contentType": "application/json; charset=utf-8"
+  },
+  "response": {
+    "success": true,
+    "data": {
+      "cards": [
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "word": "习近平再次同这些领导人握手交流",
+                  "url": "https://m.baidu.com/s?word=%E4%B9%A0%E8%BF%91%E5%B9%B3%E5%86%8D%E6%AC%A1%E5%90%8C%E8%BF%99%E4%BA%9B%E9%A2%86%E5%AF%BC%E4%BA%BA%E6%8F%A1%E6%89%8B%E4%BA%A4%E6%B5%81&sa=fyb_news"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

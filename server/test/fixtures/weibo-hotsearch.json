@@ -1,0 +1,22 @@
+{
+  "_capture": {
+    "date": "2026-12-20",
+    "url": "https://weibo.com/ajax/side/hotSearch",
+    "httpStatus": 200,
+    "contentType": "application/json; charset=utf-8"
+  },
+  "response": {
+    "ok": 1,
+    "data": {
+      "realtime": [
+        {
+          "word": "日本上空出现大量乌鸦宛如末日景象",
+          "note": "日本上空出现大量乌鸦宛如末日景象",
+          "num": 209333,
+          "realpos": 1,
+          "word_scheme": "#日本上空出现大量乌鸦宛如末日景象#"
+        }
+      ]
+    }
+  }
+}

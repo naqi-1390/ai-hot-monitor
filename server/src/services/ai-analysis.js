@@ -270,6 +270,9 @@ function mapRequestFailure(error) {
     return error.failureKind;
   }
   if (error instanceof ProviderResponseError) {
+    if (error.status === 402) {
+      return "AI_INSUFFICIENT_CREDITS";
+    }
     if (error.status === 401) {
       return "AI_UNAUTHORIZED";
     }
