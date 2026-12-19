@@ -230,6 +230,34 @@ function summarizeErrors(sourceResults, aiAnalysis) {
     .join("; ") || null;
 }
 
+function publish(emit, event, payload) {
+  try {
+    emit(event, payload);
+  } catch (error) {
+    console.error(`Realtime event ${event} could not be emitted.`, error);
+  }
+}
+
+function publishSourceUpdate(emit, runId, sourceRun, overrides = {}) {
+  const current = { ...sourceRun, ...overrides };
+  const errorCode = typeof current.errorCode === "string" && /^[A-Z0-9_]{1,100}$/.test(current.errorCode)
+    ? current.errorCode
+    : current.errorCode
+      ? "SOURCE_FAILED"
+      : null;
+  publish(emit, "collection:source-updated", {
+    runId,
+    source: current.source,
+    status: current.status,
+    fetchedCount: current.fetchedCount ?? 0,
+    duplicateCount: current.duplicateCount ?? 0,
+    matchedCount: current.matchedCount ?? 0,
+    analyzedCount: current.analyzedCount ?? 0,
+    acceptedCount: current.acceptedCount ?? 0,
+    errorCode
+  });
+}
+
 export async function executeQueuedCollectionRun(prisma, runId, {
   adapters = createAdapters(),
   timeoutMs = env.sourceTimeoutMs,
@@ -240,8 +268,10 @@ export async function executeQueuedCollectionRun(prisma, runId, {
   analyzeItems = analyzeMatchedContentItems,
   aiMaxItemsPerRun = env.aiMaxItemsPerRun,
   aiConcurrency = env.aiConcurrency,
-  aiRequestTimeoutMs = env.aiRequestTimeoutMs
+  aiRequestTimeoutMs = env.aiRequestTimeoutMs,
+  emit = () => {}
 } = {}) {
+  const startedAt = new Date();
   const claimed = await prisma.collectionRun.updateMany({
     where: {
       id: runId,
@@ -249,15 +279,25 @@ export async function executeQueuedCollectionRun(prisma, runId, {
     },
     data: {
       status: "running",
-      startedAt: new Date()
+      startedAt
     }
   });
   if (claimed.count === 0) {
     return null;
   }
+  publish(emit, "collection:started", {
+    runId,
+    status: "running",
+    startedAt: startedAt.toISOString()
+  });
 
+  let run;
+  const sourceStates = new Map();
+  let candidateCount = 0;
+  let acceptedCount = 0;
+  let filteredCount = 0;
   try {
-    const run = await prisma.collectionRun.findUnique({
+    run = await prisma.collectionRun.findUnique({
       where: { id: runId },
       include: {
         keywords: {
@@ -293,6 +333,14 @@ export async function executeQueuedCollectionRun(prisma, runId, {
           errorMessage: null
         }
       });
+      sourceStates.set(sourceRun.source, {
+        ...sourceRun,
+        status: "running",
+        startedAt: new Date(),
+        finishedAt: null,
+        errorCode: null
+      });
+      publishSourceUpdate(emit, runId, sourceStates.get(sourceRun.source));
     }
 
     const expandedKeywords = await expandKeywords(prisma, run.keywords);
@@ -307,8 +355,6 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       maxItems
     });
     const processingContext = await createProcessingContext(prisma, run.startedAt);
-    let candidateCount = 0;
-    let filteredCount = 0;
     const finalResults = [];
 
     for (const result of results) {
@@ -359,7 +405,7 @@ export async function executeQueuedCollectionRun(prisma, runId, {
         newItems: undefined
       };
 
-      await prisma.sourceRun.update({
+      const updatedSourceRun = await prisma.sourceRun.update({
         where: { id: sourceRun.id },
         data: {
           status,
@@ -371,6 +417,18 @@ export async function executeQueuedCollectionRun(prisma, runId, {
           errorMessage
         }
       });
+      const sourceState = {
+        ...sourceRun,
+        ...updatedSourceRun,
+        status,
+        fetchedCount: saved.fetchedCount,
+        duplicateCount,
+        matchedCount,
+        errorCode,
+        errorMessage
+      };
+      sourceStates.set(sourceRun.source, sourceState);
+      publishSourceUpdate(emit, runId, sourceState);
       finalResults.push(finalResult);
     }
 
@@ -380,7 +438,8 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       maxItems: aiMaxItemsPerRun,
       concurrency: aiConcurrency,
       timeoutMs: aiRequestTimeoutMs,
-      keywords: run.keywords
+      keywords: run.keywords,
+      emit
     });
 
     for (const [source, counts] of Object.entries(aiAnalysis.bySource)) {
@@ -389,13 +448,22 @@ export async function executeQueuedCollectionRun(prisma, runId, {
         throw new Error(`Collection run is missing its ${source} status row.`);
       }
       if (counts.analyzedCount > 0 || counts.acceptedCount > 0) {
-        await prisma.sourceRun.update({
+        const updatedSourceRun = await prisma.sourceRun.update({
           where: { id: sourceRun.id },
           data: {
             analyzedCount: { increment: counts.analyzedCount },
             acceptedCount: { increment: counts.acceptedCount }
           }
         });
+        const previous = sourceStates.get(source);
+        const sourceState = {
+          ...previous,
+          ...updatedSourceRun,
+          analyzedCount: (previous?.analyzedCount ?? 0) + counts.analyzedCount,
+          acceptedCount: (previous?.acceptedCount ?? 0) + counts.acceptedCount
+        };
+        sourceStates.set(source, sourceState);
+        publishSourceUpdate(emit, runId, sourceState);
       }
       const result = finalResults.find((item) => item.source === source);
       if (result) {
@@ -410,16 +478,27 @@ export async function executeQueuedCollectionRun(prisma, runId, {
       finalResults.map((result) => result.status),
       { aiErrorCount, remainingCount: aiAnalysis.remainingCount }
     );
-    await prisma.collectionRun.update({
+    acceptedCount = aiAnalysis.acceptedCount;
+    filteredCount += aiAnalysis.filteredCount;
+    const finishedAt = new Date();
+    const completedRun = await prisma.collectionRun.update({
       where: { id: runId },
       data: {
         status,
-        finishedAt: new Date(),
+        finishedAt,
         candidateCount,
         acceptedCount: { increment: aiAnalysis.acceptedCount },
-        filteredCount: filteredCount + aiAnalysis.filteredCount,
+        filteredCount,
         errorSummary: summarizeErrors(finalResults, aiAnalysis)
       }
+    });
+    publish(emit, "collection:completed", {
+      runId,
+      status,
+      candidateCount: completedRun.candidateCount ?? candidateCount,
+      acceptedCount: completedRun.acceptedCount ?? acceptedCount,
+      filteredCount: completedRun.filteredCount ?? filteredCount,
+      finishedAt: finishedAt.toISOString()
     });
 
     return {
@@ -445,17 +524,39 @@ export async function executeQueuedCollectionRun(prisma, runId, {
           errorMessage: errorSummary(error)
         }
       });
+      for (const sourceRun of run?.sources ?? []) {
+        const previous = sourceStates.get(sourceRun.source) ?? sourceRun;
+        if (previous.status === "pending" || previous.status === "running") {
+          const failedState = {
+            ...previous,
+            status: "failed",
+            finishedAt: new Date(),
+            errorCode: String(error?.code ?? "RUNNER_ERROR").slice(0, 100)
+          };
+          sourceStates.set(sourceRun.source, failedState);
+          publishSourceUpdate(emit, runId, failedState);
+        }
+      }
     } catch (statusError) {
       console.error(`Could not finalize source statuses for run ${runId}:`, statusError);
     }
 
-    await prisma.collectionRun.update({
+    const finishedAt = new Date();
+    const failedRun = await prisma.collectionRun.update({
       where: { id: runId },
       data: {
         status: "failed",
-        finishedAt: new Date(),
+        finishedAt,
         errorSummary: `${errorCode(error, "RUNNER_ERROR")}:1`
       }
+    });
+    publish(emit, "collection:completed", {
+      runId,
+      status: "failed",
+      candidateCount: failedRun.candidateCount ?? candidateCount,
+      acceptedCount: failedRun.acceptedCount ?? acceptedCount,
+      filteredCount: failedRun.filteredCount ?? filteredCount,
+      finishedAt: finishedAt.toISOString()
     });
     throw error;
   }

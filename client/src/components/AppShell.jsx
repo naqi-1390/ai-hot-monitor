@@ -1,3 +1,5 @@
+import NotificationBell from "./NotificationBell.jsx";
+
 const NAV_ITEMS = [
   { path: "/dashboard", label: "仪表盘", key: "dashboard" },
   { path: "/hot/items", label: "热点", key: "hot-items" },
@@ -5,7 +7,15 @@ const NAV_ITEMS = [
   { path: "/collection-runs", label: "采集任务", key: "collection-runs" }
 ];
 
-export default function AppShell({ route, health, navigate, children }) {
+export default function AppShell({
+  route,
+  health,
+  navigate,
+  socket,
+  socketConnected,
+  reconnectVersion,
+  children
+}) {
   const activeKey = route.page === "hot-item-detail"
     ? "hot-items"
     : route.page === "collection-run-detail"
@@ -32,9 +42,17 @@ export default function AppShell({ route, health, navigate, children }) {
                 多源热点监控
               </span>
             </a>
-            <div className="flex shrink-0 items-center gap-2 text-xs text-slate-600 lg:hidden">
-              <span className={`h-2 w-2 rounded-full ${health.status === "ok" ? "bg-emerald-500" : health.status === "loading" ? "bg-amber-400" : "bg-rose-500"}`} />
-              <span>{health.status === "ok" ? "服务正常" : health.status === "loading" ? "连接中" : "服务离线"}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              <NotificationBell
+                socket={socket}
+                connected={socketConnected}
+                reconnectVersion={reconnectVersion}
+                navigate={navigate}
+              />
+              <div className="flex items-center gap-2 text-xs text-slate-600 lg:hidden">
+                <span className={`h-2 w-2 rounded-full ${health.status === "ok" ? "bg-emerald-500" : health.status === "loading" ? "bg-amber-400" : "bg-rose-500"}`} />
+                <span>{health.status === "ok" ? "服务正常" : health.status === "loading" ? "连接中" : "服务离线"}</span>
+              </div>
             </div>
           </div>
 
@@ -62,15 +80,17 @@ export default function AppShell({ route, health, navigate, children }) {
             })}
           </nav>
 
-          <div className="hidden items-center gap-2 text-sm text-slate-600 lg:flex">
-            <span className={`h-2.5 w-2.5 rounded-full ${health.status === "ok" ? "bg-emerald-500" : health.status === "loading" ? "bg-amber-400" : "bg-rose-500"}`} />
-            <span>
-              {health.status === "ok"
-                ? "后端与数据库已连接"
-                : health.status === "loading"
-                  ? "正在检查服务"
-                  : "后端暂不可用"}
-            </span>
+          <div className="hidden items-center gap-4 lg:flex">
+            <div className="flex items-center gap-2 text-sm text-slate-600">
+              <span className={`h-2.5 w-2.5 rounded-full ${health.status === "ok" ? "bg-emerald-500" : health.status === "loading" ? "bg-amber-400" : "bg-rose-500"}`} />
+              <span>
+                {health.status === "ok"
+                  ? "后端与数据库已连接"
+                  : health.status === "loading"
+                    ? "正在检查服务"
+                    : "后端暂不可用"}
+              </span>
+            </div>
           </div>
         </div>
       </header>

@@ -4,35 +4,36 @@ import { Server as SocketServer } from "socket.io";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./lib/prisma.js";
-import { resumeQueuedCollectionRuns } from "./services/collection-runs.js";
-const app = createApp(prisma);
+import { registerCollectionCron } from "./services/collection-cron.js";
+import { launchCollectionRun, resumeQueuedCollectionRuns } from "./services/collection-runs.js";
+import { attachRealtimeRooms, emitRealtime } from "./services/realtime.js";
+
+let io;
+const emit = (event, payload) => emitRealtime(io, event, payload);
+const app = createApp(prisma, { emit });
 const httpServer = createServer(app);
 
-const io = new SocketServer(httpServer, {
+io = new SocketServer(httpServer, {
   cors: {
     origin: env.clientUrl
   }
 });
+attachRealtimeRooms(io);
 
-io.on("connection", (socket) => {
-  console.info(`Socket.io client connected: ${socket.id}`);
+await resumeQueuedCollectionRuns(prisma, {
+  launch: (database, runId) => launchCollectionRun(database, runId, { emit })
 });
 
-let scheduledTask;
-if (env.cronEnabled) {
-  if (!cron.validate(env.cronExpression)) {
-    throw new Error("CRON_EXPRESSION is not a valid cron expression.");
-  }
-
-  scheduledTask = cron.schedule(env.cronExpression, () => {
-    console.info("Cron tick received; collection pipeline is not implemented yet.");
-  });
-}
-
-await resumeQueuedCollectionRuns(prisma);
+const scheduledTask = registerCollectionCron({
+  cron,
+  enabled: env.cronEnabled,
+  expression: env.cronExpression,
+  prisma,
+  emit
+});
 
 httpServer.listen(env.port, () => {
-  console.info(`Server listening on http://localhost:${env.port}`);
+  console.info(`Server listening on http://localhost:${env.port}; cron ${env.cronEnabled ? `enabled (${env.cronExpression}, local time)` : "disabled"}.`);
 });
 
 async function shutdown() {

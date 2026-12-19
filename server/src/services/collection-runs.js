@@ -21,7 +21,11 @@ async function withCreateLock(operation) {
   }
 }
 
-export async function createCollectionRun(prisma, keywordIds) {
+export async function createCollectionRun(prisma, keywordIds, { triggerType = "manual" } = {}) {
+  if (triggerType !== "manual" && triggerType !== "cron") {
+    throw new TypeError("triggerType must be manual or cron.");
+  }
+
   return withCreateLock(() => prisma.$transaction(async (transaction) => {
     const selectedKeywords = await transaction.keyword.findMany({
       where: {
@@ -60,7 +64,7 @@ export async function createCollectionRun(prisma, keywordIds) {
 
     return transaction.collectionRun.create({
       data: {
-        triggerType: "manual",
+        triggerType,
         status: "queued",
         keywordCount: selectedKeywords.length,
         sources: {
@@ -141,9 +145,9 @@ export async function getCollectionRun(prisma, id) {
   };
 }
 
-export function launchCollectionRun(prisma, runId) {
+export function launchCollectionRun(prisma, runId, { emit = () => {} } = {}) {
   setImmediate(() => {
-    executeQueuedCollectionRun(prisma, runId).catch((error) => {
+    executeQueuedCollectionRun(prisma, runId, { emit }).catch((error) => {
       console.error(`Collection run ${runId} failed:`, error);
     });
   });

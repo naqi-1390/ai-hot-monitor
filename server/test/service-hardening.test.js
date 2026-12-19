@@ -105,12 +105,16 @@ test("new collection runs snapshot keyword expansion settings", async () => {
 
   await createCollectionRun(prisma);
 
+  assert.equal(createdData.triggerType, "manual");
   assert.deepEqual(createdData.keywords.create, [{
     termSnapshot: "AI",
     expansionEnabledSnapshot: false,
     expansionCacheTtlHoursSnapshot: 36,
     keyword: { connect: { id: "keyword-1" } }
   }]);
+
+  await createCollectionRun(prisma, undefined, { triggerType: "cron" });
+  assert.equal(createdData.triggerType, "cron");
 });
 
 test("startup marks interrupted runs and unfinished sources failed before resuming queued runs", async () => {

@@ -4,15 +4,25 @@ import { createCollectionRunsRouter } from "./routes/collection-runs.js";
 import { createDashboardRouter } from "./routes/dashboard.js";
 import { createHotItemsRouter } from "./routes/hot-items.js";
 import { createKeywordsRouter } from "./routes/keywords.js";
+import { createNotificationsRouter } from "./routes/notifications.js";
 
-export function createApp(prisma) {
+export function createApp(prisma, {
+  emit = () => {},
+  createRun,
+  launch
+} = {}) {
   const app = express();
 
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/notifications", createNotificationsRouter(prisma));
   app.use("/api/hot-items", createHotItemsRouter(prisma));
   app.use("/api/dashboard", createDashboardRouter(prisma));
   app.use("/api/keywords", createKeywordsRouter(prisma));
-  app.use("/api/collection-runs", createCollectionRunsRouter(prisma));
+  app.use("/api/collection-runs", createCollectionRunsRouter(prisma, {
+    emit,
+    ...(createRun ? { createRun } : {}),
+    ...(launch ? { launch } : {})
+  }));
 
   app.get("/api/health", async (_request, response) => {
     await prisma.$queryRaw`SELECT 1`;

@@ -6,6 +6,7 @@ import {
   executeQueuedCollectionRun,
   summarizeRunStatus
 } from "../src/services/source-runner.js";
+import { analyzeMatchedContentItems } from "../src/services/ai-analysis.js";
 
 function uniqueError(code = "P2002") {
   const error = new Error("Unique constraint failed.");
@@ -312,4 +313,98 @@ test("hotspot AI counts update analyzed and accepted counters without changing s
   assert.equal(twitter.status, "succeeded");
   assert.equal(twitter.analyzedCount, 1);
   assert.equal(twitter.acceptedCount, 1);
+});
+
+test("notification persistence failure does not alter hotspot or collection terminal status", async () => {
+  const { prisma, run, sourceRuns, items } = createFakePrisma();
+  const adapters = SOURCE_NAMES.map((source) => ({
+    source,
+    fetch: async () => source === "twitter" ? [{ title: "OpenAI headline" }] : []
+  }));
+  const errors = [];
+  prisma.notification = {
+    create: async () => {
+      throw new Error("notification table unavailable");
+    }
+  };
+
+  const result = await executeQueuedCollectionRun(prisma, run.id, {
+    adapters,
+    expandKeywords: async (_database, runKeywords) => runKeywords.map((keyword) => ({
+      keywordId: keyword.keywordId,
+      termSnapshot: keyword.termSnapshot,
+      terms: [keyword.termSnapshot]
+    })),
+    processItems: async (database, newItems) => {
+      for (const item of newItems) {
+        await database.contentItem.update({
+          where: { id: item.id },
+          data: { processingStatus: "matched" }
+        });
+      }
+      return { matchedCount: newItems.length, duplicateCount: 0, filteredCount: 0 };
+    },
+    analyzeItems: (database, options) => analyzeMatchedContentItems(database, {
+      ...options,
+      apiKey: "test-secret",
+      fetchImpl: async () => new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              isAuthentic: true,
+              relevanceScore: 80,
+              importance: "high",
+              summaryZh: "摘要",
+              reason: "相关"
+            })
+          }
+        }]
+      }), { status: 200 }),
+      logger: { error: (...args) => errors.push(args) }
+    })
+  });
+
+  const item = [...items.values()][0];
+  assert.equal(item.processingStatus, "hotspot");
+  assert.equal(result.acceptedCount, 1);
+  assert.equal(result.status, "succeeded");
+  assert.equal(run.status, "succeeded");
+  assert.equal(sourceRuns.find(({ source }) => source === "twitter").acceptedCount, 1);
+  assert.equal(errors.length, 1);
+});
+
+test("run and source realtime events follow their persisted state transitions", async () => {
+  const { prisma, run, sourceRuns } = createFakePrisma();
+  const events = [];
+  const adapters = SOURCE_NAMES.map((source) => ({
+    source,
+    fetch: async () => []
+  }));
+
+  await executeQueuedCollectionRun(prisma, run.id, {
+    adapters,
+    expandKeywords: async (_database, runKeywords) => runKeywords.map((keyword) => ({
+      keywordId: keyword.keywordId,
+      termSnapshot: keyword.termSnapshot,
+      terms: [keyword.termSnapshot]
+    })),
+    emit: (event, payload) => {
+      if (event === "collection:started") {
+        assert.equal(run.status, "running");
+      }
+      if (event === "collection:source-updated") {
+        const source = sourceRuns.find((entry) => entry.source === payload.source);
+        assert.equal(source.status, payload.status);
+      }
+      if (event === "collection:completed") {
+        assert.equal(run.status, payload.status);
+      }
+      events.push({ event, payload });
+    }
+  });
+
+  assert.equal(events[0].event, "collection:started");
+  assert.equal(events.filter(({ event }) => event === "collection:source-updated").length, SOURCE_NAMES.length * 2);
+  assert.equal(events.at(-1).event, "collection:completed");
+  assert.equal(events.at(-1).payload.status, "succeeded");
 });

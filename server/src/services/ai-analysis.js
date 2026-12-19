@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
 import { canonicalizeUrl, termMatchesText } from "./content-processing.js";
+import { createHotspotNotification } from "./notifications.js";
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 const MAX_SNAPSHOT_BYTES = 16 * 1024;
@@ -367,6 +368,18 @@ async function analyzeOne(prisma, item, keywords, options) {
     where: { id: item.id },
     data
   });
+  if (isHotspot) {
+    await createHotspotNotification(prisma, {
+      id: item.id,
+      processingStatus: data.processingStatus,
+      isAuthentic: data.isAuthentic,
+      relevanceScore: data.relevanceScore,
+      importance: data.importance
+    }, {
+      emit: options.emit,
+      logger: options.logger
+    });
+  }
   return { type: isHotspot ? "hotspot" : "filtered" };
 }
 
@@ -392,7 +405,9 @@ export async function analyzeMatchedContentItems(prisma, {
   maxItems = env.aiMaxItemsPerRun,
   concurrency = env.aiConcurrency,
   fetchImpl = globalThis.fetch,
-  keywords = []
+  keywords = [],
+  emit = () => {},
+  logger = console
 } = {}) {
   const where = { processingStatus: "matched" };
   const candidates = await prisma.contentItem.findMany({
@@ -410,7 +425,7 @@ export async function analyzeMatchedContentItems(prisma, {
   });
   const totalMatched = await prisma.contentItem.count({ where });
   const remainingCount = Math.max(0, totalMatched - candidates.length);
-  const options = { apiKey, model, timeoutMs, fetchImpl };
+  const options = { apiKey, model, timeoutMs, fetchImpl, emit, logger };
   const outcomes = await runWithConcurrency(
     candidates,
     concurrency,

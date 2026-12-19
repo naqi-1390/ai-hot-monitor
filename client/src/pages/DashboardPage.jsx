@@ -23,7 +23,7 @@ function MetricCard({ label, value, note, tone = "indigo" }) {
   );
 }
 
-export default function DashboardPage({ range, navigate }) {
+export default function DashboardPage({ range, navigate, socket, reconnectVersion }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -52,6 +52,21 @@ export default function DashboardPage({ range, navigate }) {
       controller.abort();
     };
   }, [range, refreshKey]);
+
+  useEffect(() => {
+    if (!socket) {
+      return undefined;
+    }
+    const refresh = () => setRefreshKey((key) => key + 1);
+    socket.on("hotspot:new", refresh);
+    return () => socket.off("hotspot:new", refresh);
+  }, [socket]);
+
+  useEffect(() => {
+    if (reconnectVersion > 0) {
+      setRefreshKey((key) => key + 1);
+    }
+  }, [reconnectVersion]);
 
   function changeRange(nextRange) {
     navigate(routeHash("/dashboard", nextRange === "today" ? {} : { range: nextRange }));

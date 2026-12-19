@@ -5,8 +5,15 @@ import RunSourceTable from "../components/RunSourceTable.jsx";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import { formatDateTime, parseErrorSummary, statusLabel } from "../lib/presentation.js";
 import { isRunActive, POLL_INTERVAL_MS, shouldRetryPolling } from "../lib/polling.js";
+import { isEventForRun, shouldPollRunDetail } from "../lib/realtime.js";
 
-export default function CollectionRunDetailPage({ id, navigate }) {
+export default function CollectionRunDetailPage({
+  id,
+  navigate,
+  socket,
+  socketConnected,
+  reconnectVersion
+}) {
   const [run, setRun] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -34,7 +41,7 @@ export default function CollectionRunDetailPage({ id, navigate }) {
         setError(null);
         setPollPaused(false);
         setLoading(false);
-        if (isRunActive(result.status)) {
+        if (shouldPollRunDetail(socketConnected, result.status)) {
           timer = setTimeout(() => load(false), POLL_INTERVAL_MS);
         }
       } catch (requestError) {
@@ -62,7 +69,26 @@ export default function CollectionRunDetailPage({ id, navigate }) {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [id, refreshKey]);
+  }, [id, refreshKey, socketConnected, reconnectVersion]);
+
+  useEffect(() => {
+    if (!socket) {
+      return undefined;
+    }
+    const refreshForThisRun = (payload) => {
+      if (isEventForRun(payload, id)) {
+        setRefreshKey((key) => key + 1);
+      }
+    };
+    socket.on("collection:started", refreshForThisRun);
+    socket.on("collection:source-updated", refreshForThisRun);
+    socket.on("collection:completed", refreshForThisRun);
+    return () => {
+      socket.off("collection:started", refreshForThisRun);
+      socket.off("collection:source-updated", refreshForThisRun);
+      socket.off("collection:completed", refreshForThisRun);
+    };
+  }, [socket, id]);
 
   if (loading && !run) {
     return <LoadingState label="正在读取任务详情…" />;

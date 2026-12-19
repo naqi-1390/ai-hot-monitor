@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { request } from "./api/request.js";
 import AppShell from "./components/AppShell.jsx";
+import { RealtimeProvider, useRealtime } from "./components/RealtimeProvider.jsx";
 import { parseRoute } from "./lib/router.js";
 import CollectionRunDetailPage from "./pages/CollectionRunDetailPage.jsx";
 import CollectionRunsPage from "./pages/CollectionRunsPage.jsx";
@@ -10,8 +11,17 @@ import HotItemsPage from "./pages/HotItemsPage.jsx";
 import KeywordsPage from "./pages/KeywordsPage.jsx";
 
 export default function App() {
+  return (
+    <RealtimeProvider>
+      <AppContent />
+    </RealtimeProvider>
+  );
+}
+
+function AppContent() {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const [health, setHealth] = useState({ status: "loading" });
+  const { socket, connected, reconnectVersion } = useRealtime();
 
   useEffect(() => {
     const updateRoute = () => setRoute(parseRoute(window.location.hash));
@@ -41,7 +51,7 @@ export default function App() {
   let page;
   switch (route.page) {
     case "dashboard":
-      page = <DashboardPage range={route.range} navigate={navigate} />;
+      page = <DashboardPage range={route.range} navigate={navigate} socket={socket} reconnectVersion={reconnectVersion} />;
       break;
     case "hot-items":
       page = <HotItemsPage params={route.params} navigate={navigate} />;
@@ -53,10 +63,10 @@ export default function App() {
       page = <KeywordsPage />;
       break;
     case "collection-runs":
-      page = <CollectionRunsPage navigate={navigate} />;
+      page = <CollectionRunsPage navigate={navigate} socket={socket} socketConnected={connected} reconnectVersion={reconnectVersion} />;
       break;
     case "collection-run-detail":
-      page = <CollectionRunDetailPage id={route.id} navigate={navigate} />;
+      page = <CollectionRunDetailPage id={route.id} navigate={navigate} socket={socket} socketConnected={connected} reconnectVersion={reconnectVersion} />;
       break;
     default:
       page = (
@@ -71,7 +81,14 @@ export default function App() {
   }
 
   return (
-    <AppShell route={route} health={health} navigate={navigate}>
+    <AppShell
+      route={route}
+      health={health}
+      navigate={navigate}
+      socket={socket}
+      socketConnected={connected}
+      reconnectVersion={reconnectVersion}
+    >
       {page}
     </AppShell>
   );

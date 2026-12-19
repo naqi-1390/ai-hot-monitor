@@ -6,12 +6,19 @@ import CollectionRunForm from "../components/CollectionRunForm.jsx";
 import Pagination from "../components/Pagination.jsx";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import { formatDateTime, parseErrorSummary, statusLabel } from "../lib/presentation.js";
-import { hasActiveRuns, POLL_INTERVAL_MS, shouldRetryPolling } from "../lib/polling.js";
+import { POLL_INTERVAL_MS, shouldRetryPolling } from "../lib/polling.js";
 import { routeHash } from "../lib/router.js";
+import { viewExistingCollectionRuns } from "../lib/collection-run-navigation.js";
+import { shouldPollRunList } from "../lib/realtime.js";
 
 const RUN_STATUSES = ["queued", "running", "succeeded", "partial", "failed"];
 
-export default function CollectionRunsPage({ navigate }) {
+export default function CollectionRunsPage({
+  navigate,
+  socket,
+  socketConnected,
+  reconnectVersion
+}) {
   const [runs, setRuns] = useState([]);
   const [meta, setMeta] = useState({ page: 1, pageSize: 20, total: 0 });
   const [page, setPage] = useState(1);
@@ -53,7 +60,7 @@ export default function CollectionRunsPage({ navigate }) {
         setError(null);
         setPollPaused(false);
         setLoading(false);
-        if (hasActiveRuns(result.data)) {
+        if (shouldPollRunList(socketConnected)) {
           timer = setTimeout(() => load(false), POLL_INTERVAL_MS);
         }
       } catch (requestError) {
@@ -77,7 +84,29 @@ export default function CollectionRunsPage({ navigate }) {
       clearTimeout(timer);
       controller?.abort();
     };
-  }, [page, pageSize, statusFilter, refreshKey]);
+  }, [page, pageSize, statusFilter, refreshKey, socketConnected, reconnectVersion]);
+
+  useEffect(() => {
+    if (!socket) {
+      return undefined;
+    }
+    const refresh = () => setRefreshKey((key) => key + 1);
+    const refreshForRun = (payload) => {
+      if (payload?.runId && runs.some((run) => run.id === payload.runId)) {
+        refresh();
+      }
+    };
+    socket.on("collection:created", refresh);
+    socket.on("collection:started", refreshForRun);
+    socket.on("collection:source-updated", refreshForRun);
+    socket.on("collection:completed", refreshForRun);
+    return () => {
+      socket.off("collection:created", refresh);
+      socket.off("collection:started", refreshForRun);
+      socket.off("collection:source-updated", refreshForRun);
+      socket.off("collection:completed", refreshForRun);
+    };
+  }, [socket, runs]);
 
   useEffect(() => {
     if (!showForm) {
@@ -237,10 +266,11 @@ export default function CollectionRunsPage({ navigate }) {
                 keywords={availableKeywords.filter((keyword) => keyword.enabled && !keyword.deletedAt)}
                 onCreate={submitRun}
                 onClose={() => setShowForm(false)}
-                onViewRuns={() => {
-                  setShowForm(false);
-                  navigate("#/collection-runs");
-                }}
+                onViewRuns={() => viewExistingCollectionRuns({
+                  closeForm: () => setShowForm(false),
+                  refresh: retryPolling,
+                  navigate
+                })}
               />
             )
       )}

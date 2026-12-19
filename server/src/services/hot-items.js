@@ -41,7 +41,7 @@ function mapMatchedKeywords(matches = []) {
   return output;
 }
 
-function mapHotItem(item, { detail = false } = {}) {
+export function mapHotItem(item, { detail = false } = {}) {
   const result = {
     id: item.id,
     source: item.source,

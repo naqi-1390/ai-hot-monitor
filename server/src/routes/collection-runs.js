@@ -51,12 +51,26 @@ function parseKeywordIds(body) {
   return body.keywordIds;
 }
 
-export function createCollectionRunsRouter(prisma) {
+export function createCollectionRunsRouter(prisma, {
+  emit = () => {},
+  launch = launchCollectionRun,
+  createRun = createCollectionRun
+} = {}) {
   const router = Router();
 
   router.post("/", async (request, response) => {
-    const run = await createCollectionRun(prisma, parseKeywordIds(request.body));
-    launchCollectionRun(prisma, run.id);
+    const run = await createRun(prisma, parseKeywordIds(request.body));
+    try {
+      emit("collection:created", {
+        runId: run.id,
+        status: run.status,
+        triggerType: run.triggerType,
+        createdAt: run.createdAt instanceof Date ? run.createdAt.toISOString() : run.createdAt
+      });
+    } catch (error) {
+      console.error("Could not emit collection-created event.", error);
+    }
+    launch(prisma, run.id, { emit });
     response.status(202).json({
       data: {
         id: run.id,

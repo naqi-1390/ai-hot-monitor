@@ -34,10 +34,11 @@ function openRouterResponse(output, status = 200) {
   }), { status });
 }
 
-function createFakePrisma(initialItems) {
+function createFakePrisma(initialItems, { notificationCreateError = null } = {}) {
   const items = new Map(initialItems.map((item) => [item.id, { ...item }]));
   const queries = [];
   const updates = [];
+  const notifications = [];
   const prisma = {
     contentItem: {
       findMany: async (args) => {
@@ -67,15 +68,29 @@ function createFakePrisma(initialItems) {
         Object.assign(item, data);
         return item;
       }
+    },
+    notification: {
+      create: async ({ data }) => {
+        if (notificationCreateError) {
+          throw notificationCreateError;
+        }
+        notifications.push(data);
+        return {
+          id: `notification-${notifications.length}`,
+          contentItemId: data.contentItemId,
+          createdAt: new Date("2026-12-19T12:00:00Z"),
+          contentItem: items.get(data.contentItemId)
+        };
+      }
     }
   };
-  return { prisma, items, queries, updates };
+  return { prisma, items, queries, updates, notifications };
 }
 
 const keywords = [{ termSnapshot: "OpenAI" }];
 
 test("strict schema success validates, trims, anchors the title, and stores only validated JSON", async () => {
-  const { prisma, items, updates } = createFakePrisma([makeItem()]);
+  const { prisma, items, updates, notifications } = createFakePrisma([makeItem()]);
   let request;
   const result = await analyzeMatchedContentItems(prisma, {
     apiKey: "test-secret",
@@ -127,6 +142,28 @@ test("strict schema success validates, trims, anchors the title, and stores only
   assert.equal(Object.hasOwn(updates[0].data, "reason"), false);
   assert.ok(Object.keys(updates[0].data).every((field) => writableFields.has(field)));
   assert.equal(result.acceptedCount, 1);
+  assert.deepEqual(notifications, [{ contentItemId: "item-1" }]);
+});
+
+test("notification write failure leaves an analyzed hotspot accepted and logs without emitting", async () => {
+  const { prisma, items } = createFakePrisma([makeItem()], {
+    notificationCreateError: new Error("database unavailable")
+  });
+  const errors = [];
+  const events = [];
+  const result = await analyzeMatchedContentItems(prisma, {
+    apiKey: "test-secret",
+    keywords,
+    emit: (...args) => events.push(args),
+    logger: { error: (...args) => errors.push(args) },
+    fetchImpl: async () => openRouterResponse(VALID_OUTPUT)
+  });
+
+  assert.equal(items.get("item-1").processingStatus, "hotspot");
+  assert.equal(result.acceptedCount, 1);
+  assert.deepEqual(result.errorCounts, {});
+  assert.equal(errors.length, 1);
+  assert.deepEqual(events, []);
 });
 
 test("model input has bounded Unicode text and includes source, canonical URL, and publication time", async () => {
